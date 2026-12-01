@@ -2471,7 +2471,7 @@
         );
         return (
           <div key={doc?.id || index} className="print-page-break max-w-4xl mx-auto bg-white p-2 print-area text-slate-900 mb-6" style={{ fontFamily: '"Times New Roman", Times, serif' }}>
-            <div className="flex items-center gap-4 border-b-[3px] border-slate-900 pb-3 mb-4" style={{ fontFamily: 'Inter, system-ui, sans-serif' }}>
+            <div className="flex items-center justify-center gap-5 border-b-[3px] border-slate-900 pb-3 mb-4" style={{ fontFamily: 'Inter, system-ui, sans-serif' }}>
               <img src={LOGO_URL} alt="Logo" className="w-16 h-16 object-contain shrink-0" onError={(e) => { e.target.onerror = null; e.target.src = LOGO_FALLBACK; }} />
               <div>
                 <h1 className="text-xl font-black text-slate-900 leading-tight">PT NURI VIRA PRATAMA</h1>
@@ -2481,17 +2481,19 @@
               </div>
             </div>
             <div className="text-[12.5px] leading-snug px-2">
-              <p className="text-right mb-4">{doc.kota || 'Jakarta'}, {tglPanjang(doc.date)}</p>
-              <div className="flex justify-between gap-6 mb-5">
-                <table className="align-top"><tbody>
+              <div className="grid grid-cols-[1fr_auto] gap-x-6 mb-5">
+                <div></div>
+                <p className="mb-3 min-w-[260px]">{doc.kota || 'Jakarta'}, {tglPanjang(doc.date)}</p>
+                <table className="align-top self-start"><tbody>
                   <tr><td className="pr-2 w-16">No</td><td>: {doc.id}</td></tr>
                   <tr><td className="pr-2">Perihal</td><td>: {doc.perihal}</td></tr>
                 </tbody></table>
-                <div className="min-w-[38%]">
+                <div className="min-w-[260px] max-w-[420px]">
                   <p>Yth. {doc.kepada}</p>
                   {alamatBaris.map((a, i) => <p key={i}>{a}</p>)}
                 </div>
               </div>
+              <p className="text-center font-bold uppercase underline underline-offset-4 text-[14px] mb-4" style={{ letterSpacing: '0.04em' }}>{doc.perihal || 'Berita Acara Serah Terima Barang'}</p>
               <p className="mb-1">Pada hari ini, {kalimatTanggal(doc.date)}, sesuai dengan :</p>
               <table className="w-full mb-4"><tbody>
                 {baris('Nomor Surat Pemesanan', doc.noPesanan || '        /')}
