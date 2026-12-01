@@ -2471,13 +2471,19 @@
         );
         return (
           <div key={doc?.id || index} className="print-page-break max-w-4xl mx-auto bg-white p-2 print-area text-slate-900 mb-6" style={{ fontFamily: '"Times New Roman", Times, serif' }}>
-            <div className="flex items-center justify-center gap-5 border-b-[3px] border-slate-900 pb-3 mb-4" style={{ fontFamily: 'Inter, system-ui, sans-serif' }}>
-              <img src={LOGO_URL} alt="Logo" className="w-16 h-16 object-contain shrink-0" onError={(e) => { e.target.onerror = null; e.target.src = LOGO_FALLBACK; }} />
-              <div>
-                <h1 className="text-xl font-black text-slate-900 leading-tight">PT NURI VIRA PRATAMA</h1>
-                <p className="text-[10px] text-slate-800 font-bold uppercase tracking-wider mt-0.5">Suplier Peralatan Proteksi Kebakaran dan Sertifikasi</p>
-                <p className="text-[9px] text-slate-600 font-medium mt-1">Jln. Raya Penggilingan, Komp. Pasar Lama Komarudin, Kec. Cakung , Jakarta Timur</p>
-                <p className="text-[9px] text-slate-600 font-medium">Telp : 0856-7725-758 | Email : ptnurivirapratama@gmail.com</p>
+            <div className="flex justify-between items-start border-b-[3px] border-slate-900 pb-3 mb-4" style={{ fontFamily: 'Inter, system-ui, sans-serif' }}>
+              <div className="w-[62%] flex items-center gap-4">
+                <img src={LOGO_URL} alt="Logo" className="w-16 h-16 object-contain shrink-0" onError={(e) => { e.target.onerror = null; e.target.src = LOGO_FALLBACK; }} />
+                <div>
+                  <h1 className="text-xl font-black text-slate-900 leading-tight">PT NURI VIRA PRATAMA</h1>
+                  <p className="text-[10px] text-slate-800 font-bold uppercase tracking-wider mt-0.5">Suplier Peralatan Proteksi Kebakaran dan Sertifikasi</p>
+                  <p className="text-[9px] text-slate-600 font-medium mt-1">Jln. Raya Penggilingan, Komp. Pasar Lama Komarudin, Kec. Cakung , Jakarta Timur</p>
+                  <p className="text-[9px] text-slate-600 font-medium">Telp : 0856-7725-758 | Email : ptnurivirapratama@gmail.com</p>
+                </div>
+              </div>
+              <div className="w-[38%] text-right">
+                <h2 className="text-xl font-black text-slate-300 tracking-wider uppercase leading-tight">{doc.perihal || 'Berita Acara Serah Terima Barang'}</h2>
+                <p className="text-sm font-bold text-slate-800 mt-1">{doc.id}</p>
               </div>
             </div>
             <div className="text-[12.5px] leading-snug px-2">
@@ -2493,7 +2499,6 @@
                   {alamatBaris.map((a, i) => <p key={i}>{a}</p>)}
                 </div>
               </div>
-              <p className="text-center font-bold uppercase underline underline-offset-4 text-[14px] mb-4" style={{ letterSpacing: '0.04em' }}>{doc.perihal || 'Berita Acara Serah Terima Barang'}</p>
               <p className="mb-1">Pada hari ini, {kalimatTanggal(doc.date)}, sesuai dengan :</p>
               <table className="w-full mb-4"><tbody>
                 {baris('Nomor Surat Pemesanan', doc.noPesanan || '        /')}
