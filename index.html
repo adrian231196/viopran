@@ -177,6 +177,7 @@
     const IconBook = ({size=20}) => <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2z"/><path d="M22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z"/></svg>;
     const IconBox = ({size=20}) => <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>;
     const IconBast = ({size=20}) => <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><polyline points="14 3 14 9 20 9"/><path d="M8 14l2.5 2.5L16 11"/></svg>;
+    const IconSpj = ({size=20}) => <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M8 3h9l3 3v11a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M4 7v12a2 2 0 0 0 2 2h10"/><line x1="10" y1="9" x2="16" y2="9"/><line x1="10" y1="13" x2="16" y2="13"/></svg>;
     const IconClipboard = ({size=20}) => <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/><polyline points="9 14 11 16 15 12"/></svg>;
     const IconAward = ({size=20}) => <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="8" r="7"/><polyline points="8.21 13.89 7 23 12 20 17 23 15.79 13.88"/></svg>;
     const IconPhone = ({size=20}) => <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"/></svg>;
@@ -268,6 +269,7 @@
       ['suratjalan', 'Surat Jalan', 'Buat & ubah surat jalan'],
       ['kwitansi', 'Kwitansi', 'Buat & ubah kwitansi'],
       ['bast', 'BAST', 'Berita acara serah terima (dari invoice)'],
+      ['spj', 'SPJ', '6 surat SPJ dari penawaran + unggah kop'],
       ['pengeluaran', 'Pengeluaran', 'Catat beban & pembelian'],
       ['stok', 'Stok Bahan', 'Stok powder, foam, N2 & tabung; HPP otomatis'],
       ['labarugi', 'Laba Rugi', 'Lihat laporan'],
@@ -392,6 +394,149 @@
     const BAST_KOSONG = { id: '', date: '', kota: 'Jakarta', perihal: 'Berita Acara Serah Terima Barang', invoiceId: '', customer: '', kepada: '', alamat: '', noPesanan: '', tglPesanan: '', namaPekerjaan: '', tahun: '',
       jenis: 'umum', instansi: '', penerimaNama: '', penerimaJabatan: '', penerimaNip: '', items: [{ desc: '', qty: 1, spek: '', kondisi: 'Baik' }],
       penyerahNama: 'Elvira Bachtiar', penyerahJabatan: 'Direktur', mengetahuiJabatan: '', mengetahuiNama: '', mengetahuiNip: '' };
+
+    // ---- SPJ: 6 surat berurutan (permintaan penawaran s.d. BAST) dari satu penawaran; satu kop unggahan dipakai semua surat
+    const SPJ_SURAT = [
+      ['permintaan', 'Permintaan Penawaran', 'Surat Permintaan Penawaran'],
+      ['nego', 'Negosiasi', 'Dokumen Hasil Negosiasi'],
+      ['spk', 'SPK', 'Surat Perintah Kerja (SPK)'],
+      ['pesanan', 'Pemesanan', 'Surat Pemesanan + Lampiran'],
+      ['periksa', 'Pemeriksaan', 'Surat Hasil Pemeriksaan'],
+      ['bast', 'BAST', 'Berita Acara Serah Terima Barang'],
+    ];
+    const SPJ_INSTRUKSI = 'Total Harga sudah termasuk PPN\nPenagihan hanya dapat dilakukan setelah penyelesaian pekerjaan yang diperintahkan dalam SPK ini dan dibuktikan dengan Surat Hasil Pemeriksaan dan Berita Acara Serah Terima.';
+    const tambahHari = (iso, n) => {
+      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || ''); if (!m) return '';
+      return new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + n)).toISOString().slice(0, 10);
+    };
+    // "Pengisian ulang APAR Spesifikasi : Apar Dcp 3,5 Kg" -> nama & spesifikasi
+    const pisahSpek = (desc) => {
+      const t = String(desc || '').trim();
+      const m = /^([\s\S]*?)[\s,;\-]*spesifikasi\s*:?\s*([\s\S]+)$/i.exec(t);
+      return m && m[1].trim() ? { nama: m[1].replace(/\s+/g, ' ').trim(), spek: m[2].replace(/\s+/g, ' ').trim() } : { nama: t.replace(/\s+/g, ' '), spek: '' };
+    };
+    const spjItemsDariPenawaran = (p) => ((p && p.items) || []).filter(it => it && String(it.desc || '').trim()).map(it => {
+      const s = pisahSpek(it.desc);
+      return { desc: s.nama, spek: s.spek, qty: num(it.qty), satuan: /apar|apab|pemadam|tabung/i.test(it.desc) ? 'Tabung' : 'Unit', hargaPenawaran: num(it.price), hargaNego: num(it.price), ket: '', kondisi: 'Baik' };
+    });
+    const spjPekerjaan = (p) => {
+      const d = ((p && p.items) || []).map(it => String((it && it.desc) || '')).join(' | ');
+      const isi = /isi ulang|pengisian|refill/i.test(d), baru = /pengadaan|pembelian|baru/i.test(d);
+      if (isi && baru) return 'Pengadaan dan Pengisian Ulang Alat Pemadam Kebakaran';
+      if (isi) return 'Pengisian Ulang Alat Pemadam Kebakaran';
+      if (/apar|pemadam/i.test(d)) return 'Pengadaan Alat Pemadam Kebakaran';
+      const first = spjItemsDariPenawaran(p)[0];
+      return first ? first.desc : '';
+    };
+    const SPJ_DASAR = {
+      id: '', penawaranId: '', customer: '', kopId: '', kertas: 'F4', jenis: 'sekolah',
+      instansi: '', alamat: '', kota: 'Jakarta', kepalaJabatan: '', kepalaNama: '', kepalaNip: '',
+      penerimaNama: '', penerimaJabatan: '', penerimaNip: '',
+      penyedia: 'PT Nuri Vira Pratama', penyediaAlamat: 'Jl. Raya Penggilingan, Cakung, Jakarta Timur', direkturNama: 'Elvira Bachtiar', direkturJabatan: 'Direktur',
+      namaPekerjaan: '', jenisPekerjaan: '', tahunAnggaran: '', kodeRekening: '', lokasi: '', ppn: 11, items: [],
+      surat: {
+        permintaan: { nomor: '', tanggal: '', lamp: '-', perihal: 'Permintaan Penawaran Harga', kop: 'unggah' },
+        nego: { nomor: '', tanggal: '', tglTerima: '', kop: 'unggah' },
+        spk: { nomor: '', tanggal: '', mulai: '', selesai: '', instruksi: SPJ_INSTRUKSI, kop: 'unggah' },
+        pesanan: { nomor: '', tanggal: '', alamatKirim: '', kop: 'unggah' },
+        periksa: { nomor: '', tanggal: '', kop: 'unggah' },
+        bast: { nomor: '', tanggal: '', perihal: 'Berita Acara Serah Terima Barang', kepada: '', kop: 'unggah' },
+      },
+    };
+    // Lengkapi rekaman SPJ (data lama / sebagian) dengan nilai bawaan
+    const spjLengkap = (r) => {
+      const x = r || {}, su = x.surat || {};
+      const surat = {};
+      SPJ_SURAT.forEach(([k]) => { surat[k] = { ...SPJ_DASAR.surat[k], ...(su[k] || {}) }; });
+      return { ...SPJ_DASAR, ...x, items: (x.items || []).map(it => ({ desc: '', spek: '', qty: 0, satuan: 'Unit', hargaPenawaran: 0, hargaNego: 0, ket: '', kondisi: 'Baik', ...it })), surat };
+    };
+    // Data instansi, pejabat, penerima & kop diingat dari SPJ terakhir untuk pelanggan yang sama
+    function spjDariPenawaran(p, list) {
+      const pp = p || {};
+      const sama = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
+      const lalu = pp.customer ? ([...(list || [])].filter(s => s && (sama(s.customer, pp.customer) || sama(s.instansi, pp.customer))).sort((a, b) => String(b.diubah || '').localeCompare(String(a.diubah || '')))[0] || {}) : {};
+      const tgl = pp.date || todayStr();
+      const ins = lalu.instansi || pp.customer || '';
+      const sekolah = lalu.jenis ? lalu.jenis === 'sekolah' : RE_SEKOLAH.test(ins);
+      const kerja = spjPekerjaan(pp) || lalu.namaPekerjaan || '';
+      const terima = tambahHari(tgl, 10);
+      const ingat = {};
+      ['kopId', 'kertas', 'alamat', 'kota', 'kepalaJabatan', 'kepalaNama', 'kepalaNip', 'penerimaNama', 'penerimaJabatan', 'penerimaNip', 'penyediaAlamat', 'direkturNama', 'direkturJabatan', 'kodeRekening', 'lokasi'].forEach(k => { if (lalu[k]) ingat[k] = lalu[k]; });
+      const kopLalu = lalu.surat || {};
+      const kopPakai = (k) => (kopLalu[k] && kopLalu[k].kop) || 'unggah';
+      return spjLengkap({
+        ...ingat,
+        penawaranId: pp.id || '', customer: pp.customer || '', jenis: sekolah ? 'sekolah' : 'umum',
+        instansi: ins, kepalaJabatan: ingat.kepalaJabatan || (ins ? `${sekolah ? 'Kepala' : 'Pimpinan'} ${ins}` : ''),
+        namaPekerjaan: kerja, jenisPekerjaan: kerja ? `Belanja ${kerja}` : '', tahunAnggaran: tgl.slice(0, 4), lokasi: ingat.lokasi || ins,
+        ppn: pp.usePpn === false ? 0 : 11,
+        items: spjItemsDariPenawaran(pp),
+        surat: {
+          permintaan: { tanggal: tambahHari(tgl, -1), kop: kopPakai('permintaan') },
+          nego: { tanggal: tambahHari(tgl, 1), tglTerima: terima, kop: kopPakai('nego') },
+          spk: { tanggal: tambahHari(tgl, 2), mulai: tambahHari(tgl, 2), selesai: terima, kop: kopPakai('spk') },
+          pesanan: { tanggal: tambahHari(tgl, 2), kop: kopPakai('pesanan') },
+          periksa: { tanggal: terima, kop: kopPakai('periksa') },
+          bast: { tanggal: terima, kepada: ins ? `${sekolah ? 'Kepala' : 'Pimpinan'} ${ins}` : '', kop: kopPakai('bast') },
+        },
+      });
+    }
+    const spjHitung = (r) => {
+      const ppn = num(r.ppn);
+      const baris = (r.items || []).map(it => { const p = Math.round(num(it.hargaNego) * ppn / 100); return { ...it, ppnSatuan: p, total: num(it.qty) * (num(it.hargaNego) + p) }; });
+      return {
+        baris,
+        totalPenawaran: baris.reduce((s, it) => s + num(it.qty) * num(it.hargaPenawaran), 0),
+        totalNego: baris.reduce((s, it) => s + num(it.qty) * num(it.hargaNego), 0),
+        totalPpn: baris.reduce((s, it) => s + num(it.qty) * it.ppnSatuan, 0),
+        total: baris.reduce((s, it) => s + it.total, 0),
+      };
+    };
+    // Tanggal surat harus berurutan: permintaan <= negosiasi <= SPK <= pemesanan <= pemeriksaan <= BAST
+    const spjCekUrutan = (r) => {
+      const S = r.surat, urut = [['Permintaan', S.permintaan.tanggal], ['Negosiasi', S.nego.tanggal], ['SPK', S.spk.tanggal], ['Pemesanan', S.pesanan.tanggal], ['Pemeriksaan', S.periksa.tanggal], ['BAST', S.bast.tanggal]].filter(x => x[1]);
+      for (let i = 1; i < urut.length; i++) if (urut[i][1] < urut[i - 1][1]) return `Tanggal ${urut[i][0]} lebih awal dari ${urut[i - 1][0]}.`;
+      return '';
+    };
+    // Foto/scan kop -> dipotong tepi putihnya, diperkecil (maks. lebar 1600 px) & dikompres JPEG agar data tetap ringan
+    function kompresKop(file) {
+      return new Promise((resolve, reject) => {
+        if (!file || !/^image\//.test(file.type || '')) { reject(new Error('Pilih file gambar kop (JPG atau PNG).')); return; }
+        const fr = new FileReader();
+        fr.onerror = () => reject(new Error('File kop tidak bisa dibaca.'));
+        fr.onload = () => {
+          const img = new Image();
+          img.onerror = () => reject(new Error('Gambar kop tidak bisa dibuka. Coba simpan ulang sebagai JPG/PNG.'));
+          img.onload = () => {
+            const sk = Math.min(1, 1600 / (img.naturalWidth || img.width || 1));
+            const w = Math.max(1, Math.round((img.naturalWidth || img.width) * sk)), h = Math.max(1, Math.round((img.naturalHeight || img.height) * sk));
+            const c = document.createElement('canvas'); c.width = w; c.height = h;
+            const g = c.getContext('2d'); g.fillStyle = '#ffffff'; g.fillRect(0, 0, w, h); g.drawImage(img, 0, 0, w, h);
+            let x0 = 0, y0 = 0, x1 = w - 1, y1 = h - 1;
+            try {
+              const px = g.getImageData(0, 0, w, h).data;
+              const gelap = (x, y) => { const i = (y * w + x) * 4; return px[i] < 225 || px[i + 1] < 225 || px[i + 2] < 225; };
+              const barisAda = (y) => { for (let x = 0; x < w; x++) if (gelap(x, y)) return true; return false; };
+              const kolomAda = (x) => { for (let y = y0; y <= y1; y++) if (gelap(x, y)) return true; return false; };
+              while (y0 < y1 && !barisAda(y0)) y0++;
+              while (y1 > y0 && !barisAda(y1)) y1--;
+              while (x0 < x1 && !kolomAda(x0)) x0++;
+              while (x1 > x0 && !kolomAda(x1)) x1--;
+            } catch (e) { x0 = 0; y0 = 0; x1 = w - 1; y1 = h - 1; }
+            const pad = 6;
+            x0 = Math.max(0, x0 - pad); y0 = Math.max(0, y0 - pad); x1 = Math.min(w - 1, x1 + pad); y1 = Math.min(h - 1, y1 + pad);
+            const cw = x1 - x0 + 1, ch = y1 - y0 + 1;
+            const o = document.createElement('canvas'); o.width = cw; o.height = ch;
+            const og = o.getContext('2d'); og.fillStyle = '#ffffff'; og.fillRect(0, 0, cw, ch); og.drawImage(c, x0, y0, cw, ch, 0, 0, cw, ch);
+            let q = 0.86, url = o.toDataURL('image/jpeg', q);
+            while (url.length > 300000 && q > 0.45) { q -= 0.12; url = o.toDataURL('image/jpeg', q); }
+            resolve(url);
+          };
+          img.src = fr.result;
+        };
+        fr.readAsDataURL(file);
+      });
+    }
 
     const pad2 = (n) => String(n).padStart(2, '0');
     const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`; };
@@ -1634,6 +1779,11 @@
       const [expenses, setExpenses] = useState([]);
       const [suratJalan, setSuratJalan] = useState([]);
       const [bast, setBast] = useState([]);
+      const [spj, setSpj] = useState([]);
+      const [kopSurat, setKopSurat] = useState([]);       // kop unggahan untuk SPJ: { id, nama, data (gambar), dibuat }
+      const [spjForm, setSpjForm] = useState(null);
+      const [spjTab, setSpjTab] = useState('umum');
+      const [kopProses, setKopProses] = useState(false);
       const [bastForm, setBastForm] = useState(null);   // null = formulir tertutup; _edit = nomor yang sedang diubah
       const [kwitansi, setKwitansi] = useState([]);
       // Data pembukuan tambahan (kunci baru di file data; data lama tetap kompatibel)
@@ -1747,6 +1897,8 @@
         if (data.suratJalan && Array.isArray(data.suratJalan)) setSuratJalan(data.suratJalan);
         if (data.kwitansi && Array.isArray(data.kwitansi)) setKwitansi(data.kwitansi);
         setBast(Array.isArray(data.bast) ? data.bast : []);
+        setSpj(Array.isArray(data.spj) ? data.spj : []);
+        setKopSurat(Array.isArray(data.kopSurat) ? data.kopSurat : []);
         if (data.assets && Array.isArray(data.assets)) setAssets(data.assets);
         if (data.cashTx && Array.isArray(data.cashTx)) setCashTx(data.cashTx);
         setLedger(normalizeLedger(data.ledger));
@@ -1756,7 +1908,7 @@
       // Bentuk data yang disimpan (urutan kunci tetap, agar perbandingan "ada perubahan" akurat)
       const normalizeDb = (data) => {
         const arr = (x) => Array.isArray(x) ? x : [];
-        return { penawaran: arr(data.penawaran), invoices: arr(data.invoices), expenses: arr(data.expenses), suratJalan: arr(data.suratJalan), kwitansi: arr(data.kwitansi), bast: arr(data.bast), assets: arr(data.assets), cashTx: arr(data.cashTx), ledger: normalizeLedger(data.ledger), stok: normalizeStok(data.stok) };
+        return { penawaran: arr(data.penawaran), invoices: arr(data.invoices), expenses: arr(data.expenses), suratJalan: arr(data.suratJalan), kwitansi: arr(data.kwitansi), bast: arr(data.bast), spj: arr(data.spj), kopSurat: arr(data.kopSurat), assets: arr(data.assets), cashTx: arr(data.cashTx), ledger: normalizeLedger(data.ledger), stok: normalizeStok(data.stok) };
       };
 
       // --- API (GitHub Pages -> Google Apps Script Web App) ---
@@ -1840,7 +1992,7 @@
 
       useEffect(() => {
         if (!isDataLoaded || !saveAllowedRef.current) return;
-        const dataToSave = { penawaran, invoices, expenses, suratJalan, kwitansi, bast, assets, cashTx, ledger, stok };
+        const dataToSave = { penawaran, invoices, expenses, suratJalan, kwitansi, bast, spj, kopSurat, assets, cashTx, ledger, stok };
         if (isAPI && JSON.stringify(dataToSave) === lastSavedRef.current) { setIsSyncing(false); return; } // tidak ada perubahan
         setIsSyncing(true);
         const timeoutId = setTimeout(() => {
@@ -1857,7 +2009,7 @@
           }
         }, 1500);
         return () => clearTimeout(timeoutId);
-      }, [penawaran, invoices, expenses, suratJalan, kwitansi, bast, assets, cashTx, ledger, stok, isDataLoaded]);
+      }, [penawaran, invoices, expenses, suratJalan, kwitansi, bast, spj, kopSurat, assets, cashTx, ledger, stok, isDataLoaded]);
 
       const handleDownloadPDF = () => {
         const element = document.getElementById('print-container');
@@ -1865,7 +2017,11 @@
 
         setIsGeneratingPDF(true);
         const namaLap = { labarugi: 'Laba_Rugi', neraca: 'Neraca', pajak: 'Perhitungan_Pajak', bukubesar: 'Buku_Besar' }[printData.part] || 'Laporan_Keuangan';
-        const fileName = printData.type === 'lapkeu'
+        const spjCetak = printData.type === 'spj' ? spjLengkap(printData.item) : null;
+        const namaSuratSpj = spjCetak ? ((SPJ_SURAT.find(x => x[0] === printData.surat) || [])[1] || 'Semua Surat') : '';
+        const fileName = spjCetak
+            ? `SPJ ${spjCetak.instansi || ''} - ${namaSuratSpj}.pdf`.replace(/[\\/:*?"<>|]+/g, '-').replace(/\s+/g, ' ')
+            : printData.type === 'lapkeu'
             ? `${namaLap}_${printData.item?.year || ''}_PT_Nuri_Vira_Pratama.pdf`
             : (printData.item && !Array.isArray(printData.item) && printData.item.id)
               ? `${String(printData.item.id).replace(/\//g, '-')}.pdf`
@@ -1876,8 +2032,9 @@
           filename:     fileName,
           image:        { type: 'jpeg', quality: 0.98 },
           html2canvas:  { scale: 2, useCORS: true, logging: false },
-          jsPDF:        { unit: 'mm', format: 'a4', orientation: 'portrait' }
+          jsPDF:        { unit: 'mm', format: spjCetak && spjCetak.kertas !== 'A4' ? [215, 330] : 'a4', orientation: 'portrait' }
         };
+        if (spjCetak) opt.pagebreak = { mode: ['css', 'legacy'], before: '.print-page-break ~ .print-page-break' }; // tiap surat SPJ di halaman baru
 
         html2pdf().set(opt).from(element).save().then(() => {
           setIsGeneratingPDF(false);
@@ -2040,7 +2197,7 @@
       const handleLogout = async () => {
         if (isAPI && apiCredsRef.current) {
           // Simpan dulu perubahan yang belum terkirim, baru kosongkan data dari memori browser.
-          const pending = { penawaran, invoices, expenses, suratJalan, kwitansi, bast, assets, cashTx, ledger, stok };
+          const pending = { penawaran, invoices, expenses, suratJalan, kwitansi, bast, spj, kopSurat, assets, cashTx, ledger, stok };
           if (saveAllowedRef.current && JSON.stringify(pending) !== lastSavedRef.current) {
             const ok = await saveToServer(pending);
             if (!ok && !authFailedRef.current) return; // tetap login agar data tidak hilang
@@ -2048,7 +2205,7 @@
           saveAllowedRef.current = false;
           apiCredsRef.current = null;
           lastSavedRef.current = null;
-          setPenawaran([]); setInvoices([]); setExpenses([]); setSuratJalan([]); setKwitansi([]); setBast([]); setBastForm(null);
+          setPenawaran([]); setInvoices([]); setExpenses([]); setSuratJalan([]); setKwitansi([]); setBast([]); setBastForm(null); setSpj([]); setKopSurat([]); setSpjForm(null);
           setAssets([]); setCashTx([]); setLedger(normalizeLedger(null));
           setActiveTab('dashboard');
         }
@@ -2072,6 +2229,7 @@
         else if (type === 'sj') setSuratJalan((suratJalan||[]).filter(i => i?.id !== id));
         else if (type === 'kwitansi') setKwitansi((kwitansi||[]).filter(i => i?.id !== id));
         else if (type === 'bast') setBast((bast||[]).filter(i => i?.id !== id));
+        else if (type === 'spj') { const sisa = (spj||[]).filter(i => i?.id !== id); setSpj(sisa); bersihkanKop(sisa); }
         else if (type === 'expense') setExpenses((expenses||[]).filter(i => i?.id !== id));
         else if (type === 'asset') setAssets((assets||[]).filter(i => i?.id !== id));
         else if (type === 'cashTx') setCashTx((cashTx||[]).filter(i => i?.id !== id));
@@ -2106,6 +2264,69 @@
         const rec = { ...f, id, items }; delete rec._edit;
         setBast(sortByDateDesc(f._edit ? (bast || []).map(b => b && b.id === f._edit ? rec : b) : [...(bast || []), rec]));
         setBastForm(null); setFormError('');
+      };
+
+      // --- SPJ ---
+      const bukaSpj = (p) => {
+        setFormError('');
+        setSpjTab(p ? 'nego' : 'umum');
+        setSpjForm({ ...spjDariPenawaran(p, spj), _edit: null });
+        if (activeTab !== 'spj') setActiveTab('spj');
+      };
+      const ubahSpj = (r) => { setFormError(''); setSpjTab('umum'); setSpjForm({ ...spjLengkap(JSON.parse(JSON.stringify(r))), _edit: r.id }); if (activeTab !== 'spj') setActiveTab('spj'); };
+      const isiSpjDariPenawaran = (pid) => {
+        const p = (penawaran || []).find(x => x && x.id === pid);
+        setSpjForm(f => {
+          if (!p) return { ...f, penawaranId: '' };
+          const baru = spjDariPenawaran(p, spj);
+          if (f._edit) return { ...f, penawaranId: p.id, customer: p.customer || '', items: baru.items, ppn: baru.ppn };
+          return { ...baru, kopId: f.kopId || baru.kopId, _edit: null };
+        });
+      };
+      // Muat ulang barang & harga penawaran; harga yang sudah disepakati tetap dipertahankan bila barangnya sama
+      const ambilUlangPenawaran = () => {
+        setSpjForm(f => {
+          const p = (penawaran || []).find(x => x && x.id === f.penawaranId);
+          if (!p) return f;
+          const lama = f.items || [];
+          const items = spjItemsDariPenawaran(p).map((it, i) => {
+            const cocok = lama.find(o => String(o.desc).toLowerCase() === String(it.desc).toLowerCase() && String(o.spek || '').toLowerCase() === String(it.spek || '').toLowerCase()) || null;
+            return cocok ? { ...it, hargaNego: cocok.hargaNego, ket: cocok.ket, kondisi: cocok.kondisi, satuan: cocok.satuan || it.satuan } : it;
+          });
+          return { ...f, items };
+        });
+      };
+      const bersihkanKop = (daftar) => {
+        const pakai = new Set((daftar || []).map(x => x && x.kopId).filter(Boolean));
+        setKopSurat(k => { const sisa = (k || []).filter(x => x && pakai.has(x.id)); return sisa.length === (k || []).length ? k : sisa; });
+      };
+      const unggahKop = (e) => {
+        const file = e.target.files && e.target.files[0];
+        e.target.value = '';
+        if (!file) return;
+        setKopProses(true);
+        kompresKop(file).then((data) => {
+          const ada = (kopSurat || []).find(k => k && k.data === data);
+          const id = ada ? ada.id : `KOP-${Date.now().toString(36).toUpperCase()}`;
+          if (!ada) setKopSurat(k => [...(k || []), { id, nama: (spjForm && spjForm.instansi) || file.name, data, dibuat: todayStr() }]);
+          setSpjForm(f => f ? { ...f, kopId: id } : f);
+          setFormError('');
+        }).catch((err) => setFormError((err && err.message) || 'Gagal membaca gambar kop.'))
+          .then(() => setKopProses(false));
+      };
+      const nomorBastSpj = (tgl) => nextBastNumber([...(bast || []), ...(spj || []).filter(s => s && s.id !== (spjForm && spjForm._edit)).map(s => ({ id: s.surat && s.surat.bast && s.surat.bast.nomor }))], tgl || todayStr());
+      const simpanSpj = () => {
+        const f = spjForm;
+        if (!f) return;
+        if (!String(f.instansi || '').trim()) { setSpjTab('umum'); setFormError('Isi nama satuan pendidikan / instansi.'); return; }
+        const items = (f.items || []).filter(it => String(it.desc || '').trim()).map(it => ({ ...it, desc: String(it.desc).trim(), spek: String(it.spek || '').trim(), qty: num(it.qty), hargaPenawaran: num(it.hargaPenawaran), hargaNego: num(it.hargaNego), kondisi: it.kondisi || 'Baik' }));
+        if (!items.length) { setSpjTab('nego'); setFormError('Isi minimal satu barang / jasa (tab Negosiasi).'); return; }
+        const rec = { ...f, items, ppn: num(f.ppn), id: f._edit || `SPJ-${Date.now().toString(36).toUpperCase()}`, diubah: new Date().toISOString() };
+        delete rec._edit;
+        const daftar = f._edit ? (spj || []).map(x => x && x.id === f._edit ? rec : x) : [rec, ...(spj || [])];
+        setSpj(daftar);
+        bersihkanKop(daftar);
+        setSpjForm(null); setFormError('');
       };
 
       const handleEdit = (type, item) => {
@@ -2287,7 +2508,7 @@
 
       // --- BACKUP & PULIHKAN DATA (file JSON) ---
       const handleBackup = (label) => {
-        const data = { penawaran, invoices, expenses, suratJalan, kwitansi, bast, assets, cashTx, ledger, stok };
+        const data = { penawaran, invoices, expenses, suratJalan, kwitansi, bast, spj, kopSurat, assets, cashTx, ledger, stok };
         const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
@@ -2321,7 +2542,7 @@
         const arr = (x) => Array.isArray(x) ? x : [];
         handleBackup('sebelum-pulihkan'); // cadangan otomatis data saat ini
         setPenawaran(arr(d.penawaran)); setInvoices(arr(d.invoices)); setExpenses(arr(d.expenses));
-        setSuratJalan(arr(d.suratJalan)); setKwitansi(arr(d.kwitansi)); setBast(arr(d.bast));
+        setSuratJalan(arr(d.suratJalan)); setKwitansi(arr(d.kwitansi)); setBast(arr(d.bast)); setSpj(arr(d.spj)); setKopSurat(arr(d.kopSurat));
         setAssets(arr(d.assets)); setCashTx(arr(d.cashTx)); setLedger(normalizeLedger(d.ledger)); setStok(normalizeStok(d.stok));
         saveAllowedRef.current = true;
         setLoadError('');
@@ -2549,6 +2770,243 @@
         );
       };
 
+      // Halaman cetak SPJ — mengikuti contoh SPJ sekolah. pilih = kunci surat (lihat SPJ_SURAT) atau kosong = semua surat berurutan
+      const halamanSpj = (r0, pilih) => {
+        const r = spjLengkap(r0);
+        const S = r.surat;
+        const kopData = (((kopSurat || []).find(k => k && k.id === r.kopId)) || {}).data || '';
+        const lbl = BAST_LABEL[r.jenis === 'sekolah' ? 'sekolah' : 'umum'];
+        const H = spjHitung(r);
+        const ppnAda = num(r.ppn) > 0;
+        const rp = (n) => Math.round(num(n)).toLocaleString('id-ID');
+        const tgl = (iso) => iso ? tglPanjang(iso) : '';
+        const nomor = (n) => String(n || '').trim() || '\u00a0\u00a0\u00a0\u00a0\u00a0\u00a0\u00a0/';
+        const nip = (n) => n ? `NIP. ${n}` : '';
+        const alamatKirim = S.pesanan.alamatKirim || [r.instansi, r.alamat].filter(Boolean).join(', ');
+        const kop = (pakai) => pakai === 'nvp' ? (
+          <div className="flex items-center gap-4 border-b-[3px] border-slate-900 pb-3 mb-4" style={{ fontFamily: 'Inter, system-ui, sans-serif' }}>
+            <img src={LOGO_URL} alt="Logo" className="w-16 h-16 object-contain shrink-0" onError={(e) => { e.target.onerror = null; e.target.src = LOGO_FALLBACK; }} />
+            <div>
+              <h1 className="text-xl font-black text-slate-900 leading-tight">PT NURI VIRA PRATAMA</h1>
+              <p className="text-[10px] text-slate-800 font-bold uppercase tracking-wider mt-0.5">Suplier Peralatan Proteksi Kebakaran dan Sertifikasi</p>
+              <p className="text-[9px] text-slate-600 font-medium mt-1">Jln. Raya Penggilingan, Komp. Pasar Lama Komarudin, Kec. Cakung , Jakarta Timur</p>
+              <p className="text-[9px] text-slate-600 font-medium">Telp : 0856-7725-758 | Email : ptnurivirapratama@gmail.com</p>
+            </div>
+          </div>
+        ) : kopData ? (
+          <img src={kopData} alt="Kop surat" className="block w-full mb-4" style={{ maxHeight: '200px', objectFit: 'contain' }} />
+        ) : (
+          <div className="mb-4 border-2 border-dashed border-slate-300 rounded-lg py-6 text-center text-slate-400 text-sm" style={{ fontFamily: 'Inter, system-ui, sans-serif' }}>KOP SURAT belum diunggah — unggah di menu SPJ</div>
+        );
+        const halaman = (key, isi) => (
+          <div key={`${r.id || 'spj'}-${key}`} className="print-page-break max-w-4xl mx-auto bg-white p-2 print-area text-slate-900 mb-6" style={{ fontFamily: '"Times New Roman", Times, serif' }}>{isi}</div>
+        );
+        const kv = (rows, lebar) => (
+          <table className="mb-3"><tbody>{rows.map(([k, v], i) => <tr key={i}><td className="pr-2 align-top whitespace-nowrap" style={{ width: `${lebar || 190}px` }}>{k}</td><td className="align-top">: {v}</td></tr>)}</tbody></table>
+        );
+        const judul = (t, no) => <div className="text-center mb-4"><p className="font-bold underline uppercase">{t}</p><p>Nomor : {nomor(no)}</p></div>;
+        const ttd = (atas, nama, bawah, cls) => (
+          <div className={`${cls || 'w-[46%]'} text-center`}>
+            {atas.map((t, i) => <p key={i}>{t || '\u00a0'}</p>)}
+            <div className="h-20"></div>
+            <p className="font-bold">{nama || '\u00a0'}</p>
+            <p>{bawah || '\u00a0'}</p>
+          </div>
+        );
+        const ttdKepala = (tanggalIso, cls) => ttd(tanggalIso ? [`${r.kota}, ${tgl(tanggalIso)}`, r.kepalaJabatan] : [r.kepalaJabatan], r.kepalaNama, nip(r.kepalaNip), cls);
+        const ttdPenyedia = () => ttd(['\u00a0', r.penyedia], r.direkturNama, r.direkturJabatan);
+        const td = 'border border-slate-800 px-2 py-1 align-top';
+        const th = 'border border-slate-800 px-2 py-1 font-normal text-center align-middle';
+        const namaBarang = (it) => <React.Fragment>{it.desc}{it.spek ? <span className="block">Spesifikasi : {it.spek}</span> : null}</React.Fragment>;
+        const isiTeks = 'text-[14px] leading-snug px-2';
+        const tabelRincian = () => (
+          <table className="w-full border-collapse text-[13px] mb-2">
+            <thead><tr>
+              <th className={th + ' w-9'}>No.</th><th className={th}>Uraian Barang / Jasa</th><th className={th + ' w-16'}>Jumlah (QTY)</th><th className={th}>Spesifikasi/ Satuan Ukuran</th><th className={th}>Harga Satuan</th>{ppnAda && <th className={th}>PPN</th>}<th className={th}>Total Harga</th>
+            </tr></thead>
+            <tbody>
+              {H.baris.map((it, i) => (
+                <tr key={i} className="avoid-break">
+                  <td className={td + ' text-center'}>{i + 1}</td>
+                  <td className={td}>{it.desc}</td>
+                  <td className={td + ' text-center'}>{fmtQty(it.qty)}</td>
+                  <td className={td + ' text-center'}>{it.spek || it.satuan}</td>
+                  <td className={td + ' text-right whitespace-nowrap'}>{rp(it.hargaNego)}</td>
+                  {ppnAda && <td className={td + ' text-right whitespace-nowrap'}>{rp(it.ppnSatuan)}</td>}
+                  <td className={td + ' text-right whitespace-nowrap'}>{rp(it.total)}</td>
+                </tr>
+              ))}
+              <tr><td className={td + ' text-right'} colSpan={ppnAda ? 6 : 5}>Total Pembayaran</td><td className={td + ' text-right font-bold whitespace-nowrap'}>{rp(H.total)}</td></tr>
+            </tbody>
+          </table>
+        );
+        const tabelPeriksa = () => (
+          <table className="w-full border-collapse text-[13px] mb-4">
+            <thead><tr><th className={th + ' w-9'}>No.</th><th className={th}>Uraian Barang / Jasa</th><th className={th + ' w-20'}>Jumlah (QTY)</th><th className={th}>Spesifikasi</th><th className={th + ' w-28'}>Kondisi</th></tr></thead>
+            <tbody>
+              {r.items.map((it, i) => (
+                <tr key={i} className="avoid-break">
+                  <td className={td + ' text-center'}>{i + 1}</td><td className={td}>{it.desc}</td><td className={td + ' text-center'}>{fmtQty(it.qty)}</td><td className={td + ' text-center'}>{it.spek}</td><td className={td + ' text-center'}>{it.kondisi || 'Baik'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        );
+        const isiPeriksa = (s) => (
+          <React.Fragment>
+            <p className="mb-1">Pada hari ini, {kalimatTanggal(s.tanggal)}, sesuai dengan :</p>
+            {kv([['Nomor Surat Pemesanan', nomor(S.pesanan.nomor)], ['Tanggal', tgl(S.pesanan.tanggal)], ['Nama Pekerjaan', r.namaPekerjaan], ['Tahun', r.tahunAnggaran]], 210)}
+            <p className="mb-1">Yang bertanda tangan di bawah ini :</p>
+            {kv([['Nama', r.penerimaNama], ['Jabatan', r.penerimaJabatan], [lbl.instansi, r.instansi], [lbl.alamat, r.alamat]], 210)}
+            <p className="mb-2">Kami melakukan pemeriksaan terhadap barang atau jasa/hasil pekerjaan sesuai surat pemesanan dimaksud dengan rincian berikut :</p>
+            {tabelPeriksa()}
+            <p className="mb-5">Demikian Surat Pemeriksaan Barang atau Jasa / Hasil Pekerjaan ini dibuat dengan sebenarnya untuk dipergunakan sebagaimana seharusnya.</p>
+            <div className="avoid-break">
+              <div className="flex justify-between">
+                {ttd(['Ketua Penerima dan Pemeriksa Barang', '\u00a0'], r.penerimaNama, nip(r.penerimaNip))}
+                {ttd(['yang menyerahkan,', r.penyedia], r.direkturNama, r.direkturJabatan)}
+              </div>
+              <div className="flex justify-center mt-3">{ttdKepala(null, 'w-[60%]')}</div>
+            </div>
+          </React.Fragment>
+        );
+
+        const pPermintaan = () => { const s = S.permintaan; return halaman('permintaan', <React.Fragment>
+          {kop(s.kop)}
+          <div className={isiTeks}>
+            <div className="flex justify-between gap-6 mb-3">
+              {kv([['Nomor', nomor(s.nomor)], ['Lamp.', s.lamp || '-'], ['Perihal', s.perihal]], 64)}
+              <p className="whitespace-nowrap">{r.kota}, {tgl(s.tanggal)}</p>
+            </div>
+            <div className="ml-[52%] mb-5"><p>Kepada</p><p>Yth. {r.penyedia}</p><p className="pl-8">{r.penyediaAlamat}</p></div>
+            <p>Dengan hormat,</p>
+            <p className="indent-10 text-justify mb-3">Sehubungan dengan adanya {r.namaPekerjaan} di {r.instansi} Tahun Anggaran {r.tahunAnggaran}, maka dengan ini kami mengajukan Permintaan Penawaran Harga kepada {r.penyedia} dengan rincian sebagai berikut :</p>
+            <table className="w-full border-collapse text-[13px] mb-4">
+              <thead><tr><th className={th + ' w-9 font-bold'}>No</th><th className={th + ' font-bold'}>Nama Barang</th><th className={th + ' w-28 font-bold'}>Volume</th><th className={th + ' w-40 font-bold'}>Keterangan</th></tr></thead>
+              <tbody>
+                {r.items.map((it, i) => (
+                  <tr key={i} className="avoid-break"><td className={td + ' text-center py-3'}>{i + 1}.</td><td className={td + ' py-3'}>{namaBarang(it)}</td><td className={td + ' py-3'}>{fmtQty(it.qty)} {it.satuan}</td><td className={td + ' py-3'}></td></tr>
+                ))}
+              </tbody>
+            </table>
+            <p className="mb-6">Atas perhatian dan kerjasama Bapak/Ibu/Saudara diucapkan terima kasih.</p>
+            <div className="flex justify-end avoid-break">{ttdKepala(null)}</div>
+          </div>
+        </React.Fragment>); };
+
+        const pNego = () => { const s = S.nego; return halaman('nego', <React.Fragment>
+          {kop(s.kop)}
+          <div className={isiTeks}>
+            {judul('Dokumen Hasil Negosiasi', s.nomor)}
+            {kv([[lbl.instansi, r.instansi], [lbl.alamat, r.alamat], ['Nama Calon Penyedia', r.penyedia], ['Alamat Calon Penyedia', r.penyediaAlamat], ['Tanggal Terima Barang/Jasa', tgl(s.tglTerima)]], 230)}
+            <p className="mb-1">Hasil Negosiasi :</p>
+            <table className="w-full border-collapse text-[13px] mb-2">
+              <thead><tr><th className={th + ' w-9'}>NO.</th><th className={th}>Nama Produk</th><th className={th + ' w-16'}>Jumlah (QTY)</th><th className={th + ' w-28'}>Harga Satuan Penawaran</th><th className={th + ' w-28'}>Harga Satuan Negosiasi</th><th className={th + ' w-28'}>Keterangan</th></tr></thead>
+              <tbody>
+                {r.items.map((it, i) => (
+                  <tr key={i} className="avoid-break">
+                    <td className={td + ' text-center'}>{i + 1}</td><td className={td}>{namaBarang(it)}</td><td className={td + ' text-center'}>{fmtQty(it.qty)}</td>
+                    <td className={td + ' text-right whitespace-nowrap'}>{rp(it.hargaPenawaran)}</td><td className={td + ' text-right whitespace-nowrap'}>{rp(it.hargaNego)}</td><td className={td}>{it.ket}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {ppnAda && <p className="mb-4">Harga Nego <b>belum</b> termasuk PPN {r.ppn} %</p>}
+            <div className="flex justify-between avoid-break mt-6">
+              {ttdPenyedia()}
+              {ttdKepala(s.tanggal)}
+            </div>
+          </div>
+        </React.Fragment>); };
+
+        const pSpk = () => { const s = S.spk; return halaman('spk', <React.Fragment>
+          {kop(s.kop)}
+          <div className="text-[13.5px] leading-snug border border-slate-800">
+            <div className="grid grid-cols-[36%_64%] border-b border-slate-800">
+              <div className="flex items-center justify-center font-bold text-center p-2 border-r border-slate-800">SURAT PERINTAH KERJA (SPK)</div>
+              <div>
+                {[[lbl.instansi, r.instansi], ['Nomor SPK', nomor(s.nomor)], ['Tanggal SPK', tgl(s.tanggal)], ['Tanggal Negosiasi', tgl(S.nego.tanggal)]].map(([k, v], i) => <div key={i} className={`px-2 py-0.5 ${i ? 'border-t border-slate-800' : ''}`}>{k} : {v}</div>)}
+              </div>
+            </div>
+            <div className="grid grid-cols-[36%_64%] border-b border-slate-800">
+              <div className="p-2 border-r border-slate-800">Paket Pekerjaan : {r.namaPekerjaan}</div>
+              <div className="p-2 text-justify">SPK ini mulai berlaku efektif terhitung sejak tanggal ditetapkan dan penyelesaian keseluruhan pekerjaan sebagaimana dimaksud dalam SPK ini.</div>
+            </div>
+            <div className="px-2 py-0.5 border-b border-slate-800">WAKTU PELAKSANAAN PEKERJAAN : {tgl(s.mulai)}</div>
+            <div className="px-2 py-0.5 border-b border-slate-800">WAKTU PENYELESAIAN PEKERJAAN : {tgl(s.selesai)}</div>
+            <div className="px-2 py-0.5 border-b border-slate-800 text-center font-bold">RINCIAN PEKERJAAN</div>
+            <div className="p-2 border-b border-slate-800">{tabelRincian()}</div>
+            <div className="px-2 py-1 border-b border-slate-800">Terbilang : {H.total ? tiapKata(terbilang(H.total)) : 'Nol'} Rupiah</div>
+            <div className="p-2">
+              <p className="font-bold">INSTRUKSI KE PENYEDIA :</p>
+              {String(s.instruksi || '').split('\n').filter(x => x.trim()).map((t, i) => <p key={i} className="text-justify">{t}</p>)}
+              <div className="flex justify-between avoid-break mt-6">
+                {ttdPenyedia()}
+                {ttdKepala(s.tanggal)}
+              </div>
+            </div>
+          </div>
+        </React.Fragment>); };
+
+        const pPesanan = () => { const s = S.pesanan; return halaman('pesanan', <React.Fragment>
+          {kop(s.kop)}
+          <div className={isiTeks}>
+            {judul('Surat Pemesanan', s.nomor)}
+            <p className="mb-3 text-justify">Berdasarkan Surat Perintah Kerja Nomor : {nomor(S.spk.nomor)} tanggal {tgl(S.spk.tanggal)}, bersama ini memerintahkan kepada :</p>
+            <table className="mb-4 ml-6"><tbody>
+              <tr><td className="pr-2 align-top w-24">Direktur</td><td className="align-top">: {r.penyedia}</td></tr>
+              <tr><td></td><td className="align-top pl-2">{r.penyediaAlamat}</td></tr>
+            </tbody></table>
+            <p className="text-justify mb-2">Untuk mengirimkan barang dan jasa sesuai dengan lampiran SPK yang telah disepakati bersama, dengan memperhatikan ketentuan-ketentuan sebagai berikut :</p>
+            <ol className="list-decimal pl-12 mb-8 space-y-2">
+              <li>Rincian barang (sebagai terlampir)</li>
+              <li>Alamat Pengiriman barang {alamatKirim}</li>
+            </ol>
+            <div className="flex justify-end avoid-break">{ttdKepala(s.tanggal)}</div>
+          </div>
+        </React.Fragment>); };
+
+        const pLampiran = () => { const s = S.pesanan; return halaman('lampiran', <React.Fragment>
+          {kop(s.kop)}
+          <div className={isiTeks}>
+            {kv([['Lampiran', 'Surat Pemesanan'], ['Nomor', nomor(s.nomor)], ['Tanggal', tgl(s.tanggal)], ['Jenis Pekerjaan', r.jenisPekerjaan], ['Tahun Anggaran', r.tahunAnggaran], ['Kode Rekening', r.kodeRekening], ['Lokasi', r.lokasi || r.instansi]], 150)}
+            {tabelRincian()}
+            <div className="flex justify-end avoid-break mt-8">{ttdKepala(null)}</div>
+          </div>
+        </React.Fragment>); };
+
+        const pPeriksa = () => { const s = S.periksa; return halaman('periksa', <React.Fragment>
+          {kop(s.kop)}
+          <div className={isiTeks}>
+            {judul('Surat Hasil Pemeriksaan', s.nomor)}
+            {isiPeriksa(s)}
+          </div>
+        </React.Fragment>); };
+
+        const pBast = () => {
+          const s = S.bast;
+          if (s.kop === 'nvp') return halamanBast({
+            id: nomor(s.nomor), date: s.tanggal, kota: r.kota, perihal: s.perihal, kepada: s.kepada, alamat: r.alamat,
+            noPesanan: S.pesanan.nomor, tglPesanan: S.pesanan.tanggal, namaPekerjaan: r.namaPekerjaan, tahun: r.tahunAnggaran,
+            jenis: r.jenis, instansi: r.instansi, penerimaNama: r.penerimaNama, penerimaJabatan: r.penerimaJabatan, penerimaNip: r.penerimaNip,
+            items: r.items.map(it => ({ desc: it.desc, qty: fmtQty(it.qty), spek: it.spek, kondisi: it.kondisi || 'Baik' })),
+            penyerahNama: r.direkturNama, penyerahJabatan: r.direkturJabatan,
+            mengetahuiJabatan: r.kepalaJabatan, mengetahuiNama: r.kepalaNama, mengetahuiNip: r.kepalaNip,
+          }, `${r.id || 'spj'}-bast`);
+          return halaman('bast', <React.Fragment>
+            {kop(s.kop)}
+            <div className={isiTeks}>
+              {judul(s.perihal || 'Berita Acara Serah Terima Barang', s.nomor)}
+              {isiPeriksa(s)}
+            </div>
+          </React.Fragment>);
+        };
+
+        const peta = { permintaan: [pPermintaan], nego: [pNego], spk: [pSpk], pesanan: [pPesanan, pLampiran], periksa: [pPeriksa], bast: [pBast] };
+        const kunci = pilih && peta[pilih] ? [pilih] : SPJ_SURAT.map(x => x[0]);
+        return kunci.reduce((a, k) => a.concat(peta[k].map(fn => fn())), []);
+      };
+
       if (printData) {
         const { type, item } = printData;
         if (type === 'lapkeu') {
@@ -2770,7 +3228,8 @@
             </div>
 
             <div id="print-container" className="bg-transparent print-text-base">
-              {docsToPrint.map((doc, index) => type === 'bast' ? halamanBast(doc, index) : (
+              {type === 'spj' && (docsToPrint[0] || {}).kertas !== 'A4' && <style>{'@media print { @page { size: 215mm 330mm; margin: 10mm; } }'}</style>}
+              {docsToPrint.map((doc, index) => type === 'bast' ? halamanBast(doc, index) : type === 'spj' ? halamanSpj(doc, printData.surat) : (
                 <div key={doc?.id || index} className="print-page-break max-w-4xl mx-auto bg-white p-2 print-area text-slate-800 mb-6">
                   <div className="flex justify-between items-start border-b-[3px] border-slate-900 pb-3 mb-4">
                     <div className="w-[65%] flex items-center gap-4">
@@ -3196,6 +3655,9 @@
                     <td className="px-6 py-4 text-right font-bold text-slate-800">{formatIDR(pnw?.total)}</td>
                     <td className="px-6 py-4 text-center">
                       <div className="flex items-center justify-center gap-1 md:opacity-0 md:group-hover:opacity-100">
+                        {can('spj') && (() => { const sl = (spj || []).find(x => x && x.penawaranId === pnw?.id); return sl
+                          ? <button onClick={() => ubahSpj(sl)} className="px-2 py-0.5 rounded text-[11px] font-bold bg-sky-50 border border-sky-100 text-sky-700 whitespace-nowrap" title="Buka SPJ">SPJ ✓</button>
+                          : <button onClick={() => bukaSpj(pnw)} className="px-2 py-0.5 rounded text-[11px] font-bold bg-white border border-sky-200 text-sky-700 whitespace-nowrap hover:bg-sky-50" title="Buat SPJ dari penawaran ini">+ SPJ</button>; })()}
                         <button onClick={() => setPrintData({type: 'penawaran', item: pnw})} className="p-1.5 text-slate-400 hover:text-indigo-600"><IconPrinter size={18}/></button>
                         <button onClick={() => setPrintData({type: 'penawaran', item: pnw, autoDownload: true})} className="p-1.5 text-slate-400 hover:text-rose-600"><IconDownload size={18}/></button>
                         <button onClick={() => handleEdit('penawaran', pnw)} className="p-1.5 text-slate-400 hover:text-amber-500"><IconEdit size={18}/></button>
@@ -3627,6 +4089,372 @@
         );
       };
 
+
+      const renderSpj = () => {
+        const f = spjForm;
+        const inp = 'w-full bg-slate-50 border rounded-xl px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-sky-400';
+        const set = (k, v) => setSpjForm(x => ({ ...x, [k]: v }));
+        const IKUT = { 'nego.tglTerima': ['spk.selesai', 'periksa.tanggal', 'bast.tanggal'], 'spk.tanggal': ['spk.mulai', 'pesanan.tanggal'] };
+        const setS = (k, field, v) => setSpjForm(x => {
+          const su = { ...x.surat, [k]: { ...x.surat[k], [field]: v } };
+          const lama = x.surat[k][field];
+          (IKUT[`${k}.${field}`] || []).forEach(p => { const [a, b] = p.split('.'); if (lama && su[a][b] === lama) su[a] = { ...su[a], [b]: v }; });
+          return { ...x, surat: su };
+        });
+        const setItem = (i, k, v) => setSpjForm(x => ({ ...x, items: x.items.map((it, j) => j === i ? { ...it, [k]: v } : it) }));
+        const L = (label, el, hint) => <label className="block"><span className="block text-sm font-bold text-slate-700 mb-1">{label}{hint && <span className="font-normal text-slate-400"> — {hint}</span>}</span>{el}</label>;
+        const pnwUrut = [...(penawaran || [])].filter(Boolean).sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+        const namaKop = (id) => ((kopSurat || []).find(k => k && k.id === id) || null);
+        const pratinjau = (surat) => { const rec = { ...f }; delete rec._edit; setPrintData({ type: 'spj', item: rec, surat: surat || '', pratinjau: true }); };
+        const ringkas = (r) => spjHitung(spjLengkap(r));
+
+        const kopPanel = () => {
+          const aktif = namaKop(f.kopId);
+          const lain = (kopSurat || []).filter(k => k && k.id !== f.kopId);
+          return (
+            <div className="bg-sky-50 border border-sky-200 rounded-2xl p-4 space-y-3">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-sm font-black text-slate-800">Kop surat SPJ ini</p>
+                  <p className="text-xs text-slate-500">Satu kop otomatis dipakai semua surat di SPJ ini. Unggah kop lain kapan saja — semua surat ikut berganti.</p>
+                </div>
+                <div className="flex gap-2 shrink-0">
+                  <label className="cursor-pointer bg-sky-600 hover:bg-sky-700 text-white px-4 py-2 rounded-xl text-sm font-bold flex items-center gap-2">
+                    <IconUpload size={16} /> {aktif ? 'Ganti kop' : 'Unggah kop'}
+                    <input type="file" accept="image/*" aria-label="Unggah kop surat" onChange={unggahKop} className="hidden" />
+                  </label>
+                  {aktif && <button type="button" onClick={() => set('kopId', '')} className="px-3 py-2 rounded-xl text-sm font-bold text-slate-600 bg-white border">Lepas</button>}
+                </div>
+              </div>
+              {kopProses && <p className="text-sm text-sky-700 font-semibold">Memproses gambar kop…</p>}
+              {aktif
+                ? <img src={aktif.data} alt="Kop terpilih" className="w-full max-h-40 object-contain bg-white border rounded-lg" />
+                : <p className="text-sm text-amber-700 font-semibold">Belum ada kop. Unggah foto atau scan kop surat (JPG/PNG). Tepi putih dipotong otomatis.</p>}
+              {lain.length > 0 && (
+                <select aria-label="Pilih kop tersimpan" value="" onChange={(e) => e.target.value && set('kopId', e.target.value)} className="w-full bg-white border rounded-xl px-3 py-2 text-sm outline-none cursor-pointer">
+                  <option value="">Atau pakai kop yang pernah diunggah…</option>
+                  {lain.map(k => <option key={k.id} value={k.id}>{k.nama || k.id}{k.dibuat ? ` (${k.dibuat})` : ''}</option>)}
+                </select>
+              )}
+            </div>
+          );
+        };
+        const pilihKop = (k) => (
+          <React.Fragment>
+            <div className="flex flex-wrap items-center gap-2 text-sm">
+              <span className="font-bold text-slate-700">Kop surat ini:</span>
+              <div className="flex bg-slate-100 rounded-xl p-1 text-xs font-bold">
+                {[['unggah', 'Kop SPJ (unggahan)'], ['nvp', 'Kop PT Nuri Vira Pratama']].map(([v, l]) => <button key={v} type="button" onClick={() => setS(k, 'kop', v)} className={`px-3 py-1.5 rounded-lg ${f.surat[k].kop === v ? 'bg-white shadow-sm text-sky-700' : 'text-slate-500'}`}>{l}</button>)}
+              </div>
+            </div>
+            {f.surat[k].kop === 'unggah' && kopPanel()}
+          </React.Fragment>
+        );
+        const nomorTanggal = (k, labelTgl) => (
+          <div className="grid sm:grid-cols-2 gap-3">
+            {L('Nomor surat', <input aria-label={`Nomor ${k}`} value={f.surat[k].nomor} onChange={(e) => setS(k, 'nomor', e.target.value)} placeholder="kosongkan bila diisi tangan" className={inp} />, 'tercetak "Nomor : /" bila kosong')}
+            {L(labelTgl || 'Tanggal surat', <input type="date" aria-label={`Tanggal ${k}`} value={f.surat[k].tanggal} onChange={(e) => setS(k, 'tanggal', e.target.value)} className={inp} />)}
+          </div>
+        );
+        const tombolSurat = (k) => (
+          <div className="flex flex-wrap gap-2 pt-1">
+            <button type="button" onClick={() => pratinjau(k)} className="px-4 py-2 font-bold text-sky-700 bg-sky-50 border border-sky-200 rounded-xl text-sm flex items-center gap-2"><IconPrinter size={16} /> Pratinjau / cetak surat ini</button>
+          </div>
+        );
+        const tabelKondisi = () => (
+          <div className="space-y-2">
+            <p className="text-sm font-bold text-slate-700">Kondisi barang <span className="font-normal text-slate-400">— dipakai juga di {spjTab === 'bast' ? 'Surat Pemeriksaan' : 'BAST'}</span></p>
+            {f.items.map((it, i) => (
+              <div key={i} className="flex flex-wrap items-center gap-2 bg-slate-50 border rounded-xl p-2.5">
+                <span className="flex-1 min-w-[180px] text-sm"><b>{i + 1}.</b> {it.desc}{it.spek ? ` — ${it.spek}` : ''} <span className="text-slate-500">· {fmtQty(it.qty)} {it.satuan}</span></span>
+                <div className="flex bg-white border rounded-xl p-1 text-xs font-bold">
+                  {['Baik', 'Tidak Baik'].map(v => <button key={v} type="button" aria-label={`Kondisi ${i + 1} ${v}`} onClick={() => setItem(i, 'kondisi', v)} className={`px-3 py-1.5 rounded-lg ${(it.kondisi || 'Baik') === v ? (v === 'Baik' ? 'bg-emerald-600 text-white' : 'bg-rose-600 text-white') : 'text-slate-500'}`}>{v}</button>)}
+                </div>
+              </div>
+            ))}
+          </div>
+        );
+
+        const tabUmum = () => (
+          <div className="space-y-6">
+            <div className="bg-indigo-50 border border-indigo-200 rounded-2xl p-4">
+              {L('Ambil dari penawaran', (
+                <select aria-label="Penawaran sumber" value={f.penawaranId || ''} onChange={(e) => isiSpjDariPenawaran(e.target.value)} className="w-full bg-white border rounded-xl px-3 py-2 text-sm outline-none cursor-pointer">
+                  <option value="">— Pilih penawaran —</option>
+                  {pnwUrut.map(p => <option key={p.id} value={p.id}>{p.id} · {p.customer} · {p.date}</option>)}
+                </select>
+              ), 'barang, jumlah & harga penawaran terisi otomatis')}
+            </div>
+            {kopPanel()}
+            <section className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h4 className="text-xs font-black uppercase tracking-widest text-slate-500">Instansi pemesan</h4>
+                <div className="flex gap-2">
+                  <div className="flex bg-slate-100 rounded-xl p-1 text-xs font-bold">
+                    {[['sekolah', 'Sekolah'], ['umum', 'Instansi lain']].map(([k, l]) => <button key={k} type="button" onClick={() => set('jenis', k)} className={`px-3 py-1.5 rounded-lg ${f.jenis === k ? 'bg-white shadow-sm text-sky-700' : 'text-slate-500'}`}>{l}</button>)}
+                  </div>
+                  <div className="flex bg-slate-100 rounded-xl p-1 text-xs font-bold">
+                    {[['F4', 'Kertas F4'], ['A4', 'Kertas A4']].map(([k, l]) => <button key={k} type="button" onClick={() => set('kertas', k)} className={`px-3 py-1.5 rounded-lg ${f.kertas === k ? 'bg-white shadow-sm text-sky-700' : 'text-slate-500'}`}>{l}</button>)}
+                  </div>
+                </div>
+              </div>
+              <div className="grid sm:grid-cols-3 gap-3">
+                <div className="sm:col-span-2">{L(f.jenis === 'sekolah' ? 'Nama satuan pendidikan' : 'Nama instansi', <input aria-label="Nama instansi SPJ" value={f.instansi} onChange={(e) => set('instansi', e.target.value)} placeholder="mis. SMA Negeri 91 Jakarta" className={inp} />)}</div>
+                {L('Kota (untuk tanggal surat)', <input value={f.kota} onChange={(e) => set('kota', e.target.value)} className={inp} />)}
+              </div>
+              {L('Alamat', <input aria-label="Alamat instansi SPJ" value={f.alamat} onChange={(e) => set('alamat', e.target.value)} placeholder="mis. Jl. Lembah Lontar Pondok Kelapa Jakarta Timur" className={inp} />)}
+            </section>
+            <section className="grid md:grid-cols-2 gap-4">
+              <div className="bg-slate-50 border rounded-2xl p-4 space-y-3">
+                <h4 className="text-xs font-black uppercase tracking-widest text-slate-500">Pejabat penandatangan</h4>
+                {L('Jabatan', <input aria-label="Jabatan kepala" value={f.kepalaJabatan} onChange={(e) => set('kepalaJabatan', e.target.value)} placeholder="mis. Plt. Kepala SMAN 91 Jakarta" className={inp + ' bg-white'} />)}
+                <div className="grid grid-cols-2 gap-3">
+                  {L('Nama', <input aria-label="Nama kepala" value={f.kepalaNama} onChange={(e) => set('kepalaNama', e.target.value)} className={inp + ' bg-white'} />)}
+                  {L('NIP', <input aria-label="NIP kepala" value={f.kepalaNip} onChange={(e) => set('kepalaNip', e.target.value)} className={inp + ' bg-white'} />)}
+                </div>
+              </div>
+              <div className="bg-slate-50 border rounded-2xl p-4 space-y-3">
+                <h4 className="text-xs font-black uppercase tracking-widest text-slate-500">Ketua penerima &amp; pemeriksa barang</h4>
+                {L('Jabatan', <input aria-label="Jabatan penerima SPJ" value={f.penerimaJabatan} onChange={(e) => set('penerimaJabatan', e.target.value)} placeholder="mis. Wakil Kepala Sekolah Bid. Sarpras" className={inp + ' bg-white'} />)}
+                <div className="grid grid-cols-2 gap-3">
+                  {L('Nama', <input aria-label="Nama penerima SPJ" value={f.penerimaNama} onChange={(e) => set('penerimaNama', e.target.value)} className={inp + ' bg-white'} />)}
+                  {L('NIP', <input aria-label="NIP penerima SPJ" value={f.penerimaNip} onChange={(e) => set('penerimaNip', e.target.value)} className={inp + ' bg-white'} />)}
+                </div>
+              </div>
+            </section>
+            <section className="bg-slate-50 border rounded-2xl p-4 space-y-3">
+              <h4 className="text-xs font-black uppercase tracking-widest text-slate-500">Penyedia</h4>
+              <div className="grid sm:grid-cols-2 gap-3">
+                {L('Nama perusahaan', <input value={f.penyedia} onChange={(e) => set('penyedia', e.target.value)} className={inp + ' bg-white'} />)}
+                {L('Alamat', <input value={f.penyediaAlamat} onChange={(e) => set('penyediaAlamat', e.target.value)} className={inp + ' bg-white'} />)}
+                {L('Nama direktur', <input value={f.direkturNama} onChange={(e) => set('direkturNama', e.target.value)} className={inp + ' bg-white'} />)}
+                {L('Jabatan', <input value={f.direkturJabatan} onChange={(e) => set('direkturJabatan', e.target.value)} className={inp + ' bg-white'} />)}
+              </div>
+            </section>
+            <section className="space-y-3">
+              <h4 className="text-xs font-black uppercase tracking-widest text-slate-500">Pekerjaan &amp; anggaran</h4>
+              <div className="grid sm:grid-cols-2 gap-3">
+                {L('Nama pekerjaan', <input aria-label="Nama pekerjaan SPJ" value={f.namaPekerjaan} onChange={(e) => set('namaPekerjaan', e.target.value)} className={inp} />)}
+                {L('Jenis pekerjaan', <input value={f.jenisPekerjaan} onChange={(e) => set('jenisPekerjaan', e.target.value)} className={inp} />, 'di lampiran pemesanan')}
+                {L('Tahun anggaran', <input value={f.tahunAnggaran} onChange={(e) => set('tahunAnggaran', e.target.value)} className={inp} />)}
+                {L('Kode rekening', <input value={f.kodeRekening} onChange={(e) => set('kodeRekening', e.target.value)} placeholder="boleh kosong" className={inp} />)}
+                {L('Lokasi', <input value={f.lokasi} onChange={(e) => set('lokasi', e.target.value)} className={inp} />)}
+                {L('PPN (%)', <input type="number" min="0" aria-label="PPN persen" value={f.ppn} onChange={(e) => set('ppn', e.target.value === '' ? '' : Number(e.target.value))} className={inp} />, '0 bila tanpa PPN')}
+              </div>
+            </section>
+          </div>
+        );
+
+        const tabPermintaan = () => (
+          <div className="space-y-4">
+            {pilihKop('permintaan')}
+            {nomorTanggal('permintaan')}
+            <div className="grid sm:grid-cols-2 gap-3">
+              {L('Lampiran', <input value={f.surat.permintaan.lamp} onChange={(e) => setS('permintaan', 'lamp', e.target.value)} className={inp} />)}
+              {L('Perihal', <input value={f.surat.permintaan.perihal} onChange={(e) => setS('permintaan', 'perihal', e.target.value)} className={inp} />)}
+            </div>
+            <div className="bg-slate-50 border rounded-2xl p-4 text-sm space-y-1">
+              <p className="font-bold text-slate-700">Barang yang diminta (dari penawaran):</p>
+              {f.items.length ? f.items.map((it, i) => <p key={i}>{i + 1}. {it.desc}{it.spek ? ` — Spesifikasi : ${it.spek}` : ''} · <b>{fmtQty(it.qty)} {it.satuan}</b></p>) : <p className="text-amber-700">Belum ada barang. Pilih penawaran di tab Data Umum.</p>}
+              <p className="text-xs text-slate-400 pt-1">Ubah nama, spesifikasi, jumlah & satuan di tab Negosiasi.</p>
+            </div>
+            {tombolSurat('permintaan')}
+          </div>
+        );
+
+        const tabNego = () => {
+          const h = spjHitung(f);
+          return (
+            <div className="space-y-4">
+              {pilihKop('nego')}
+              <div className="grid sm:grid-cols-3 gap-3">
+                {L('Nomor surat', <input aria-label="Nomor nego" value={f.surat.nego.nomor} onChange={(e) => setS('nego', 'nomor', e.target.value)} placeholder="kosongkan bila diisi tangan" className={inp} />)}
+                {L('Tanggal negosiasi', <input type="date" aria-label="Tanggal nego" value={f.surat.nego.tanggal} onChange={(e) => setS('nego', 'tanggal', e.target.value)} className={inp} />)}
+                {L('Tanggal terima barang/jasa', <input type="date" aria-label="Tanggal terima barang" value={f.surat.nego.tglTerima} onChange={(e) => setS('nego', 'tglTerima', e.target.value)} className={inp} />)}
+              </div>
+              <div className="flex flex-wrap justify-between items-center gap-2">
+                <h4 className="text-xs font-black uppercase tracking-widest text-slate-500">Hasil negosiasi per barang</h4>
+                <div className="flex gap-2">
+                  {f.penawaranId && <button type="button" onClick={() => ambilUlangPenawaran()} className="text-sm text-indigo-600 font-bold bg-indigo-50 px-3 py-1.5 rounded-lg flex items-center gap-1"><IconRefresh size={15} /> Ambil ulang dari penawaran</button>}
+                  <button type="button" onClick={() => setSpjForm(x => ({ ...x, items: [...x.items, { desc: '', spek: '', qty: 1, satuan: 'Unit', hargaPenawaran: 0, hargaNego: 0, ket: '', kondisi: 'Baik' }] }))} className="text-sm text-sky-600 font-bold bg-sky-50 px-3 py-1.5 rounded-lg flex items-center gap-1"><IconPlus size={16} /> Baris</button>
+                </div>
+              </div>
+              {f.items.map((it, i) => (
+                <div key={i} className="bg-slate-50 border border-slate-200 rounded-2xl p-3 space-y-2">
+                  <div className="grid sm:grid-cols-[1fr_1fr_36px] gap-2 items-end">
+                    {L(`${i + 1}. Nama barang / jasa`, <input aria-label={`Nama barang ${i + 1}`} value={it.desc} onChange={(e) => setItem(i, 'desc', e.target.value)} className={inp + ' bg-white'} />)}
+                    {L('Spesifikasi', <input aria-label={`Spesifikasi ${i + 1}`} value={it.spek} onChange={(e) => setItem(i, 'spek', e.target.value)} placeholder="mis. Apar Dcp 3,5 Kg" className={inp + ' bg-white'} />)}
+                    <button type="button" aria-label="Hapus baris" onClick={() => setSpjForm(x => ({ ...x, items: x.items.filter((_, j) => j !== i) }))} className="p-2 text-rose-500 justify-self-end"><IconTrash2 size={18} /></button>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 items-end">
+                    {L('Jumlah', <input type="number" min="0" aria-label={`Jumlah ${i + 1}`} value={it.qty} onChange={(e) => setItem(i, 'qty', e.target.value === '' ? '' : Number(e.target.value))} className={inp + ' bg-white'} />)}
+                    {L('Satuan', <input aria-label={`Satuan ${i + 1}`} value={it.satuan} onChange={(e) => setItem(i, 'satuan', e.target.value)} className={inp + ' bg-white'} />)}
+                    {L('Harga penawaran', <input type="number" min="0" aria-label={`Harga penawaran ${i + 1}`} value={it.hargaPenawaran} onChange={(e) => setItem(i, 'hargaPenawaran', e.target.value === '' ? '' : Number(e.target.value))} className={inp + ' bg-white'} />)}
+                    <label className="block"><span className="block text-sm font-black text-sky-700 mb-1">Harga disetujui</span><input type="number" min="0" aria-label={`Harga nego ${i + 1}`} value={it.hargaNego} onChange={(e) => setItem(i, 'hargaNego', e.target.value === '' ? '' : Number(e.target.value))} className={inp + ' bg-white border-sky-400 ring-1 ring-sky-200 font-bold'} /></label>
+                    {L('Keterangan', <input aria-label={`Keterangan ${i + 1}`} value={it.ket} onChange={(e) => setItem(i, 'ket', e.target.value)} className={inp + ' bg-white'} />)}
+                  </div>
+                  {num(it.hargaNego) !== num(it.hargaPenawaran) && <p className="text-xs font-bold text-emerald-700">Turun {formatIDR(num(it.hargaPenawaran) - num(it.hargaNego))} per {it.satuan || 'unit'} dari harga penawaran</p>}
+                </div>
+              ))}
+              <div className="bg-white border rounded-2xl p-4 text-sm grid sm:grid-cols-2 gap-x-6 gap-y-1">
+                <p className="flex justify-between"><span>Total harga penawaran</span><span className="tabular-nums">{formatIDR(h.totalPenawaran)}</span></p>
+                <p className="flex justify-between font-bold"><span>Total hasil negosiasi</span><span className="tabular-nums">{formatIDR(h.totalNego)}</span></p>
+                <p className="flex justify-between"><span>PPN {num(f.ppn)}% (per unit, dibulatkan)</span><span className="tabular-nums">{formatIDR(h.totalPpn)}</span></p>
+                <p className="flex justify-between font-black text-sky-700"><span>Total pembayaran (SPK)</span><span className="tabular-nums" data-testid="spj-total">{formatIDR(h.total)}</span></p>
+              </div>
+              {tombolSurat('nego')}
+            </div>
+          );
+        };
+
+        const tabSpk = () => {
+          const h = spjHitung(f);
+          return (
+            <div className="space-y-4">
+              {pilihKop('spk')}
+              {nomorTanggal('spk', 'Tanggal SPK')}
+              <div className="grid sm:grid-cols-2 gap-3">
+                {L('Waktu pelaksanaan pekerjaan', <input type="date" value={f.surat.spk.mulai} onChange={(e) => setS('spk', 'mulai', e.target.value)} className={inp} />)}
+                {L('Waktu penyelesaian pekerjaan', <input type="date" value={f.surat.spk.selesai} onChange={(e) => setS('spk', 'selesai', e.target.value)} className={inp} />)}
+              </div>
+              {L('Instruksi ke penyedia', <textarea rows="3" value={f.surat.spk.instruksi} onChange={(e) => setS('spk', 'instruksi', e.target.value)} className={inp}></textarea>, 'Enter untuk baris baru')}
+              <div className="bg-slate-50 border rounded-2xl p-4 text-sm space-y-1">
+                <p className="font-bold text-slate-700">Rincian pekerjaan diambil dari hasil negosiasi:</p>
+                {h.baris.map((it, i) => <p key={i} className="flex justify-between gap-3"><span>{i + 1}. {it.desc} · {fmtQty(it.qty)} × ({formatIDR(it.hargaNego)} + PPN {formatIDR(it.ppnSatuan)})</span><span className="tabular-nums">{formatIDR(it.total)}</span></p>)}
+                <p className="flex justify-between font-black border-t pt-1"><span>Total pembayaran</span><span className="tabular-nums">{formatIDR(h.total)}</span></p>
+                <p className="text-slate-500 italic">Terbilang: {h.total ? tiapKata(terbilang(h.total)) : 'Nol'} Rupiah</p>
+              </div>
+              {tombolSurat('spk')}
+            </div>
+          );
+        };
+
+        const tabPesanan = () => (
+          <div className="space-y-4">
+            {pilihKop('pesanan')}
+            {nomorTanggal('pesanan', 'Tanggal pemesanan')}
+            {L('Alamat pengiriman barang', <input value={f.surat.pesanan.alamatKirim} onChange={(e) => setS('pesanan', 'alamatKirim', e.target.value)} placeholder={[f.instansi, f.alamat].filter(Boolean).join(', ') || 'otomatis: nama & alamat instansi'} className={inp} />, 'kosongkan = alamat instansi')}
+            <p className="text-sm text-slate-500">Surat ini merujuk nomor & tanggal SPK, dan dicetak bersama <b>Lampiran Surat Pemesanan</b> (rincian barang, jumlah & harga hasil negosiasi).</p>
+            {tombolSurat('pesanan')}
+          </div>
+        );
+
+        const tabPeriksa = () => (
+          <div className="space-y-4">
+            {pilihKop('periksa')}
+            {nomorTanggal('periksa', 'Tanggal pemeriksaan')}
+            {tabelKondisi()}
+            {tombolSurat('periksa')}
+          </div>
+        );
+
+        const tabBast = () => (
+          <div className="space-y-4">
+            {pilihKop('bast')}
+            <div className="grid sm:grid-cols-2 gap-3">
+              <label className="block">
+                <span className="block text-sm font-bold text-slate-700 mb-1">Nomor surat</span>
+                <div className="flex gap-2">
+                  <input aria-label="Nomor bast" value={f.surat.bast.nomor} onChange={(e) => setS('bast', 'nomor', e.target.value)} placeholder="kosongkan bila diisi tangan" className={inp} />
+                  <button type="button" title="Nomor BAST PT Nuri Vira Pratama berikutnya" onClick={() => setS('bast', 'nomor', nomorBastSpj(f.surat.bast.tanggal))} className="shrink-0 px-3 rounded-xl text-xs font-bold bg-violet-50 text-violet-700 border border-violet-200">No. NVP</button>
+                </div>
+              </label>
+              {L('Tanggal BAST', <input type="date" aria-label="Tanggal bast" value={f.surat.bast.tanggal} onChange={(e) => setS('bast', 'tanggal', e.target.value)} className={inp} />)}
+              {L('Judul / perihal', <input value={f.surat.bast.perihal} onChange={(e) => setS('bast', 'perihal', e.target.value)} className={inp} />)}
+              {L('Kepada (Yth.)', <input value={f.surat.bast.kepada} onChange={(e) => setS('bast', 'kepada', e.target.value)} className={inp} />, 'dipakai bila memakai kop PT')}
+            </div>
+            {tabelKondisi()}
+            {tombolSurat('bast')}
+          </div>
+        );
+
+        const urutanSalah = f ? spjCekUrutan(f) : '';
+        return (
+          <div className="space-y-6">
+            <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+              <div>
+                <h2 className="text-2xl font-bold text-slate-800 tracking-tight">SPJ (Surat Pertanggungjawaban)</h2>
+                <p className="text-sm text-slate-500 mt-1 max-w-2xl">Satu SPJ dibuat dari satu penawaran dan berisi 6 surat berurutan: Permintaan Penawaran → Negosiasi → SPK → Pemesanan → Pemeriksaan → BAST. Kop yang diunggah otomatis dipakai semua surat.</p>
+              </div>
+              <div className="flex gap-2 p-2 bg-white border border-slate-200 rounded-2xl shadow-sm">
+                <button onClick={() => bukaSpj(null)} className="bg-sky-600 hover:bg-sky-700 text-white px-5 py-2.5 rounded-xl text-sm font-bold flex items-center gap-2"><IconPlus size={18} /> Buat SPJ</button>
+              </div>
+            </div>
+
+            <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden overflow-x-auto">
+              <table className="w-full text-left min-w-[860px]">
+                <thead className="bg-slate-50 border-b border-slate-200">
+                  <tr>
+                    <th className="px-6 py-5 text-xs font-bold text-slate-500 uppercase">Instansi</th>
+                    <th className="px-6 py-5 text-xs font-bold text-slate-500 uppercase">Pekerjaan</th>
+                    <th className="px-6 py-5 text-xs font-bold text-slate-500 uppercase">Tanggal SPK</th>
+                    <th className="px-6 py-5 text-xs font-bold text-slate-500 uppercase text-right">Total</th>
+                    <th className="px-6 py-5 text-xs font-bold text-slate-500 uppercase text-center">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {(!spj || spj.length === 0) ? (
+                    <tr><td colSpan="5" className="px-6 py-8 text-center text-slate-500 font-medium">Belum ada SPJ. Buat dari menu Penawaran (tombol <b>+ SPJ</b>) atau tombol <b>Buat SPJ</b> di atas.</td></tr>
+                  ) : spj.filter(Boolean).map((s0) => { const s = spjLengkap(s0); return (
+                    <tr key={s.id} className="hover:bg-slate-50/80 transition-colors group">
+                      <td className="px-6 py-4 text-sm"><span className="font-bold text-slate-800">{s.instansi}</span>
+                        <span className="block text-[11px] font-semibold text-slate-400">{s.penawaranId ? `dari ${s.penawaranId}` : 'tanpa penawaran'}</span>
+                        {!namaKop(s.kopId) && <span className="block text-amber-600 text-xs font-bold">Kop belum diunggah</span>}
+                      </td>
+                      <td className="px-6 py-4 text-slate-600 text-sm">{s.namaPekerjaan}<span className="block text-[11px] text-slate-400">{s.items.length} barang · {s.items.reduce((a, it) => a + num(it.qty), 0)} unit</span></td>
+                      <td className="px-6 py-4 text-slate-600 text-sm whitespace-nowrap">{s.surat.spk.tanggal}</td>
+                      <td className="px-6 py-4 text-right font-bold text-slate-800 whitespace-nowrap">{formatIDR(ringkas(s).total)}</td>
+                      <td className="px-6 py-4 text-center">
+                        <div className="flex items-center justify-center gap-1.5 md:opacity-0 md:group-hover:opacity-100">
+                          <button title="Cetak semua surat" onClick={() => setPrintData({ type: 'spj', item: s, surat: '' })} className="p-1.5 text-slate-400 hover:text-sky-600"><IconPrinter size={18}/></button>
+                          <button title="Download PDF semua surat" onClick={() => setPrintData({ type: 'spj', item: s, surat: '', autoDownload: true })} className="p-1.5 text-slate-400 hover:text-rose-600"><IconDownload size={18}/></button>
+                          <button title="Ubah" onClick={() => ubahSpj(s0)} className="p-1.5 text-slate-400 hover:text-amber-500"><IconEdit size={18}/></button>
+                          <button title="Hapus" onClick={() => setDeleteConfirm({ type: 'spj', id: s.id })} className="p-1.5 text-slate-400 hover:text-red-600"><IconTrash2 size={18}/></button>
+                        </div>
+                      </td>
+                    </tr>
+                  ); })}
+                </tbody>
+              </table>
+            </div>
+
+            {f && (
+              <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 z-50">
+                <div className="bg-white rounded-3xl shadow-2xl w-full max-w-5xl max-h-[94vh] overflow-hidden flex flex-col border border-slate-100">
+                  <div className="flex justify-between items-center px-6 py-4 border-b border-slate-100 bg-slate-50/50">
+                    <div className="min-w-0">
+                      <h3 className="text-xl font-black text-slate-800 truncate">{f._edit ? 'Ubah SPJ' : 'Buat SPJ'}{f.instansi ? ` — ${f.instansi}` : ''}</h3>
+                      {f.penawaranId && <p className="text-xs text-slate-500">dari penawaran {f.penawaranId}</p>}
+                    </div>
+                    <button onClick={() => setSpjForm(null)} className="p-2 text-slate-400 hover:text-slate-700 rounded-full"><IconX size={24} /></button>
+                  </div>
+                  <div className="flex gap-1 px-3 sm:px-6 pt-3 border-b border-slate-100 overflow-x-auto">
+                    {[['umum', 'Data Umum & Kop']].concat(SPJ_SURAT.map(([k, l], i) => [k, `${i + 1}. ${l}`])).map(([k, l]) => (
+                      <button key={k} type="button" onClick={() => setSpjTab(k)} className={`px-3 py-2 text-sm font-bold whitespace-nowrap border-b-2 ${spjTab === k ? 'border-sky-600 text-sky-700' : 'border-transparent text-slate-500 hover:text-slate-700'}`}>{l}</button>
+                    ))}
+                  </div>
+                  <div className="p-4 sm:p-6 overflow-y-auto space-y-4 flex-1 bg-white">
+                    {urutanSalah && <p className="text-sm font-semibold text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">Perhatian: {urutanSalah} Surat SPJ sebaiknya bertanggal berurutan.</p>}
+                    {spjTab === 'umum' && tabUmum()}
+                    {spjTab === 'permintaan' && tabPermintaan()}
+                    {spjTab === 'nego' && tabNego()}
+                    {spjTab === 'spk' && tabSpk()}
+                    {spjTab === 'pesanan' && tabPesanan()}
+                    {spjTab === 'periksa' && tabPeriksa()}
+                    {spjTab === 'bast' && tabBast()}
+                  </div>
+                  <div className="p-4 border-t bg-slate-50 flex flex-wrap items-center justify-end gap-2">
+                    {formError && <p className="text-sm text-rose-600 font-semibold mr-auto">{formError}</p>}
+                    <button onClick={() => setSpjForm(null)} className="px-4 py-2 font-bold text-slate-600 rounded-xl">Batal</button>
+                    <button onClick={() => pratinjau('')} className="px-4 py-2 font-bold text-sky-700 bg-sky-50 border border-sky-200 rounded-xl">Pratinjau semua surat</button>
+                    <button onClick={simpanSpj} className="px-6 py-2 bg-sky-600 text-white font-bold rounded-xl">Simpan SPJ</button>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      };
 
       const renderSuratJalan = () => (
         <div className="space-y-6">
@@ -4799,7 +5627,7 @@
                 <h3 className="text-xl font-black text-slate-800">Pulihkan dari backup?</h3>
                 <p className="text-sm text-slate-500 mt-1 break-all">{restorePreview.fileName}</p>
                 <div className="grid grid-cols-2 gap-2 mt-4 text-sm">
-                  {[['Penawaran', 'penawaran'], ['Invoice', 'invoices'], ['Surat Jalan', 'suratJalan'], ['Kwitansi', 'kwitansi'], ['BAST', 'bast'], ['Pengeluaran', 'expenses']].map(([label, k]) => (
+                  {[['Penawaran', 'penawaran'], ['Invoice', 'invoices'], ['Surat Jalan', 'suratJalan'], ['Kwitansi', 'kwitansi'], ['BAST', 'bast'], ['SPJ', 'spj'], ['Pengeluaran', 'expenses']].map(([label, k]) => (
                     <div key={k} className="flex justify-between bg-slate-50 border rounded-lg px-3 py-2"><span className="text-slate-500">{label}</span><b>{Array.isArray(restorePreview.data[k]) ? restorePreview.data[k].length : 0}</b></div>
                   ))}
                 </div>
@@ -4855,6 +5683,7 @@
               {can('suratjalan') && <button onClick={() => setActiveTab('suratjalan')} className={`flex items-center gap-2 px-3 py-3.5 border-b-2 text-sm font-bold whitespace-nowrap ${activeTab === 'suratjalan' ? 'border-emerald-600 text-emerald-600 bg-emerald-50/50':'border-transparent text-slate-500 hover:bg-slate-50'}`}><IconTruck size={18}/> Surat Jalan</button>}
               {can('kwitansi') && <button onClick={() => setActiveTab('kwitansi')} className={`flex items-center gap-2 px-3 py-3.5 border-b-2 text-sm font-bold whitespace-nowrap ${activeTab === 'kwitansi' ? 'border-amber-600 text-amber-600 bg-amber-50/50':'border-transparent text-slate-500 hover:bg-slate-50'}`}><IconReceipt size={18}/> Kwitansi</button>}
               {can('bast') && <button onClick={() => setActiveTab('bast')} className={`flex items-center gap-2 px-3 py-3.5 border-b-2 text-sm font-bold whitespace-nowrap ${activeTab === 'bast' ? 'border-violet-600 text-violet-600 bg-violet-50/50':'border-transparent text-slate-500 hover:bg-slate-50'}`}><IconBast size={18}/> BAST</button>}
+              {can('spj') && <button onClick={() => setActiveTab('spj')} className={`flex items-center gap-2 px-3 py-3.5 border-b-2 text-sm font-bold whitespace-nowrap ${activeTab === 'spj' ? 'border-sky-600 text-sky-600 bg-sky-50/50':'border-transparent text-slate-500 hover:bg-slate-50'}`}><IconSpj size={18}/> SPJ</button>}
               {can('pengeluaran') && <button onClick={() => setActiveTab('pengeluaran')} className={`flex items-center gap-2 px-3 py-3.5 border-b-2 text-sm font-bold whitespace-nowrap ${activeTab === 'pengeluaran' ? 'border-rose-600 text-rose-600 bg-rose-50/50':'border-transparent text-slate-500 hover:bg-slate-50'}`}><IconTrendingDown size={18}/> Pengeluaran</button>}
               {can('stok') && <button onClick={() => setActiveTab('stok')} className={`flex items-center gap-2 px-3 py-3.5 border-b-2 text-sm font-bold whitespace-nowrap ${activeTab === 'stok' ? 'border-orange-600 text-orange-600 bg-orange-50/50':'border-transparent text-slate-500 hover:bg-slate-50'}`}><IconBox size={18}/> Stok Bahan</button>}
               {MENU_LAPORAN.some(can) && <>
@@ -4873,7 +5702,7 @@
                 <div className="mb-6 flex flex-col sm:flex-row sm:items-center gap-3 bg-rose-50 border border-rose-200 text-rose-700 rounded-2xl p-4 text-sm font-semibold">
                   <div className="flex items-start gap-3 flex-1"><IconAlertCircle size={20}/> <span>{syncError}</span></div>
                   <div className="flex gap-2">
-                    {isAPI && <button onClick={() => saveToServer({ penawaran, invoices, expenses, suratJalan, kwitansi, bast, assets, cashTx, ledger, stok })} disabled={isSyncing} className="px-4 py-2 bg-rose-600 text-white rounded-xl text-xs font-bold disabled:opacity-60">{isSyncing ? 'Menyimpan...' : 'Coba simpan lagi'}</button>}
+                    {isAPI && <button onClick={() => saveToServer({ penawaran, invoices, expenses, suratJalan, kwitansi, bast, spj, kopSurat, assets, cashTx, ledger, stok })} disabled={isSyncing} className="px-4 py-2 bg-rose-600 text-white rounded-xl text-xs font-bold disabled:opacity-60">{isSyncing ? 'Menyimpan...' : 'Coba simpan lagi'}</button>}
                     <button onClick={() => setSyncError('')} className="px-3 py-2 bg-white border border-rose-200 rounded-xl text-xs font-bold">Tutup</button>
                   </div>
                 </div>
@@ -4890,6 +5719,7 @@
               {activeTab === 'suratjalan' && can('suratjalan') && renderSuratJalan()}
               {activeTab === 'kwitansi' && can('kwitansi') && renderKwitansi()}
               {activeTab === 'bast' && can('bast') && renderBast()}
+              {activeTab === 'spj' && can('spj') && renderSpj()}
               {activeTab === 'pengeluaran' && can('pengeluaran') && renderPengeluaran()}
               {activeTab === 'stok' && can('stok') && renderStok()}
               {MENU_LAPORAN.includes(activeTab) && can(activeTab) && renderLaporan()}
@@ -4905,6 +5735,7 @@
             {can('suratjalan') && <button onClick={() => setActiveTab('suratjalan')} className={`flex flex-col items-center justify-center min-w-[70px] gap-1.5 p-2 rounded-xl ${activeTab === 'suratjalan' ? 'text-emerald-600 bg-emerald-50':'text-slate-400'}`}><IconTruck size={20}/> SJ</button>}
             {can('kwitansi') && <button onClick={() => setActiveTab('kwitansi')} className={`flex flex-col items-center justify-center min-w-[70px] gap-1.5 p-2 rounded-xl ${activeTab === 'kwitansi' ? 'text-amber-600 bg-amber-50':'text-slate-400'}`}><IconReceipt size={20}/> KWT</button>}
             {can('bast') && <button onClick={() => setActiveTab('bast')} className={`flex flex-col items-center justify-center min-w-[70px] gap-1.5 p-2 rounded-xl ${activeTab === 'bast' ? 'text-violet-600 bg-violet-50':'text-slate-400'}`}><IconBast size={20}/> BAST</button>}
+            {can('spj') && <button onClick={() => setActiveTab('spj')} className={`flex flex-col items-center justify-center min-w-[70px] gap-1.5 p-2 rounded-xl ${activeTab === 'spj' ? 'text-sky-600 bg-sky-50':'text-slate-400'}`}><IconSpj size={20}/> SPJ</button>}
             {can('pengeluaran') && <button onClick={() => setActiveTab('pengeluaran')} className={`flex flex-col items-center justify-center min-w-[70px] gap-1.5 p-2 rounded-xl ${activeTab === 'pengeluaran' ? 'text-rose-600 bg-rose-50':'text-slate-400'}`}><IconTrendingDown size={20}/> Beban</button>}
             {can('stok') && <button onClick={() => setActiveTab('stok')} className={`flex flex-col items-center justify-center min-w-[70px] gap-1.5 p-2 rounded-xl ${activeTab === 'stok' ? 'text-orange-600 bg-orange-50':'text-slate-400'}`}><IconBox size={20}/> Stok</button>}
             {[['labarugi', 'Laba Rugi', IconBarChart2], ['neraca', 'Neraca', IconLandmark], ['pajak', 'Pajak', IconCalculator], ['bukubesar', 'Buku Besar', IconBook], ['datakeu', 'Data Keu', IconClipboard]].filter(([k]) => can(k)).map(([k, l, Ic]) => (
