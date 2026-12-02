@@ -4639,9 +4639,9 @@
                     </div>
                     <button onClick={() => setSpjForm(null)} className="p-2 text-slate-400 hover:text-slate-700 rounded-full"><IconX size={24} /></button>
                   </div>
-                  <div className="flex gap-1 px-3 sm:px-6 pt-3 border-b border-slate-100 overflow-x-auto">
-                    {[['umum', 'Data Umum & Kop']].concat(SPJ_SURAT.map(([k, l], i) => [k, `${i + 1}. ${l}`])).concat([['lampiran', 'Dokumen terkait & faktur']]).map(([k, l]) => (
-                      <button key={k} type="button" onClick={() => setSpjTab(k)} className={`px-3 py-2 text-sm font-bold whitespace-nowrap border-b-2 ${spjTab === k ? 'border-sky-600 text-sky-700' : 'border-transparent text-slate-500 hover:text-slate-700'}`}>{l}</button>
+                  <div className="flex flex-wrap px-3 sm:px-5 pt-2 border-b border-slate-100">
+                    {[['umum', 'Data Umum & Kop']].concat(SPJ_SURAT.map(([k, l], i) => [k, `${i + 1}. ${l}`])).concat([['lampiran', 'Dokumen terkait']]).map(([k, l]) => (
+                      <button key={k} type="button" onClick={() => setSpjTab(k)} className={`px-2 py-2 text-sm font-bold whitespace-nowrap border-b-2 -mb-px ${spjTab === k ? 'border-sky-600 text-sky-700' : 'border-transparent text-slate-500 hover:text-slate-700'}`}>{l}</button>
                     ))}
                   </div>
                   <div className="p-4 sm:p-6 overflow-y-auto space-y-4 flex-1 bg-white">
