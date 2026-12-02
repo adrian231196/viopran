@@ -429,7 +429,7 @@
       return first ? first.desc : '';
     };
     const SPJ_DASAR = {
-      id: '', penawaranId: '', customer: '', kopId: '', kertas: 'F4', jenis: 'sekolah',
+      id: '', penawaranId: '', customer: '', kopId: '', kertas: 'F4', jenis: 'sekolah', invoiceId: '', bastId: '', faktur: null,
       instansi: '', alamat: '', kota: 'Jakarta', kepalaJabatan: '', kepalaNama: '', kepalaNip: '',
       penerimaNama: '', penerimaJabatan: '', penerimaNip: '',
       penyedia: 'PT Nuri Vira Pratama', penyediaAlamat: 'Jl. Raya Penggilingan, Cakung, Jakarta Timur', direkturNama: 'Elvira Bachtiar', direkturJabatan: 'Direktur',
@@ -536,6 +536,41 @@
         };
         fr.readAsDataURL(file);
       });
+    }
+
+    // Faktur pajak (PDF atau foto) diubah menjadi gambar JPEG per halaman agar bisa ikut dicetak & masuk PDF paket SPJ
+    const PDFJS_URL = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
+    const muatPdfJs = () => window.pdfjsLib ? Promise.resolve(window.pdfjsLib) : new Promise((ok, gagal) => {
+      const sc = document.createElement('script');
+      sc.src = PDFJS_URL + 'pdf.min.js';
+      sc.onload = () => { if (!window.pdfjsLib) { gagal(new Error('Pembaca PDF gagal dimuat.')); return; } window.pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_URL + 'pdf.worker.min.js'; ok(window.pdfjsLib); };
+      sc.onerror = () => gagal(new Error('Pembaca PDF gagal dimuat. Periksa koneksi internet lalu coba lagi.'));
+      document.head.appendChild(sc);
+    });
+    async function berkasKeGambar(file) {
+      const kanvas = (w, h) => { const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w)); c.height = Math.max(1, Math.round(h)); const g = c.getContext('2d'); g.fillStyle = '#ffffff'; g.fillRect(0, 0, c.width, c.height); return [c, g]; };
+      if (/pdf$/i.test(file.type || '') || /\.pdf$/i.test(file.name || '')) {
+        const lib = await muatPdfJs();
+        const pdf = await lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+        if (pdf.numPages > 6) throw new Error('Faktur pajak maksimal 6 halaman.');
+        const hasil = [];
+        for (let i = 1; i <= pdf.numPages; i++) {
+          const page = await pdf.getPage(i);
+          const v1 = page.getViewport({ scale: 1 });
+          const vp = page.getViewport({ scale: Math.min(3, 1400 / v1.width) });
+          const [c, g] = kanvas(vp.width, vp.height);
+          await page.render({ canvasContext: g, viewport: vp }).promise;
+          hasil.push(c.toDataURL('image/jpeg', 0.8));
+        }
+        return hasil;
+      }
+      if (!/^image\//.test(file.type || '')) throw new Error('Pilih file faktur pajak berupa PDF atau gambar (JPG/PNG).');
+      const url = await new Promise((ok, gagal) => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.onerror = () => gagal(new Error('File tidak bisa dibaca.')); fr.readAsDataURL(file); });
+      const img = await new Promise((ok, gagal) => { const im = new Image(); im.onload = () => ok(im); im.onerror = () => gagal(new Error('Gambar tidak bisa dibuka.')); im.src = url; });
+      const sk = Math.min(1, 1400 / (img.naturalWidth || 1));
+      const [c, g] = kanvas(img.naturalWidth * sk, img.naturalHeight * sk);
+      g.drawImage(img, 0, 0, c.width, c.height);
+      return [c.toDataURL('image/jpeg', 0.8)];
     }
 
     const pad2 = (n) => String(n).padStart(2, '0');
@@ -1786,6 +1821,9 @@
       const [spjForm, setSpjForm] = useState(null);
       const [spjTab, setSpjTab] = useState('umum');
       const [kopProses, setKopProses] = useState(false);
+      const [berkasCache, setBerkasCache] = useState({});   // fileId faktur pajak -> gambar (dimuat saat dicetak)
+      const [memuatBerkas, setMemuatBerkas] = useState(false);
+      const [fakturProses, setFakturProses] = useState('');
       const [bastForm, setBastForm] = useState(null);   // null = formulir tertutup; _edit = nomor yang sedang diubah
       const [kwitansi, setKwitansi] = useState([]);
       // Data pembukuan tambahan (kunci baru di file data; data lama tetap kompatibel)
@@ -2020,7 +2058,7 @@
         setIsGeneratingPDF(true);
         const namaLap = { labarugi: 'Laba_Rugi', neraca: 'Neraca', pajak: 'Perhitungan_Pajak', bukubesar: 'Buku_Besar' }[printData.part] || 'Laporan_Keuangan';
         const spjCetak = printData.type === 'spj' ? spjLengkap(printData.item) : null;
-        const namaSuratSpj = spjCetak ? ((SPJ_SURAT.find(x => x[0] === printData.surat) || [])[1] || 'Semua Surat') : '';
+        const namaSuratSpj = spjCetak ? ((SPJ_SURAT.find(x => x[0] === printData.surat) || [])[1] || 'Paket Lengkap') : '';
         const fileName = spjCetak
             ? `SPJ ${spjCetak.instansi || ''} - ${namaSuratSpj}.pdf`.replace(/[\\/:*?"<>|]+/g, '-').replace(/\s+/g, ' ')
             : printData.type === 'lapkeu'
@@ -2231,7 +2269,7 @@
         else if (type === 'sj') setSuratJalan((suratJalan||[]).filter(i => i?.id !== id));
         else if (type === 'kwitansi') setKwitansi((kwitansi||[]).filter(i => i?.id !== id));
         else if (type === 'bast') setBast((bast||[]).filter(i => i?.id !== id));
-        else if (type === 'spj') { const sisa = (spj||[]).filter(i => i?.id !== id); setSpj(sisa); bersihkanKop(sisa); }
+        else if (type === 'spj') { buangBerkas(idFaktur((spj||[]).find(i => i?.id === id))); const sisa = (spj||[]).filter(i => i?.id !== id); setSpj(sisa); bersihkanKop(sisa); }
         else if (type === 'expense') setExpenses((expenses||[]).filter(i => i?.id !== id));
         else if (type === 'asset') setAssets((assets||[]).filter(i => i?.id !== id));
         else if (type === 'cashTx') setCashTx((cashTx||[]).filter(i => i?.id !== id));
@@ -2316,6 +2354,58 @@
         }).catch((err) => setFormError((err && err.message) || 'Gagal membaca gambar kop.'))
           .then(() => setKopProses(false));
       };
+      // Dokumen lain yang ikut paket SPJ: penawaran, invoice -> kwitansi & surat jalan, BAST dari menu BAST
+      const spjTautan = (r) => {
+        const inv = (invoices || []).find(i => i && i.id === r.invoiceId) || null;
+        const invId = inv ? inv.id : '';
+        let bastMenu = null;
+        if (r.bastId && r.bastId !== '__tidak') bastMenu = (bast || []).find(b => b && b.id === r.bastId) || null;
+        else if (!r.bastId && invId) bastMenu = (bast || []).find(b => b && b.invoiceId === invId) || null;
+        return {
+          penawaran: (penawaran || []).find(p => p && p.id === r.penawaranId) || null,
+          invoice: inv,
+          kwitansi: invId ? (kwitansi || []).filter(k => k && k.invoiceId === invId) : [],
+          sj: invId ? (suratJalan || []).filter(d => d && d.invoiceId === invId) : [],
+          bast: bastMenu,
+        };
+      };
+      const idFaktur = (r) => ((r && r.faktur && r.faktur.halaman) || []).map(h => h && h.fileId).filter(Boolean);
+      const buangBerkas = (ids) => { if (isAPI && ids && ids.length) callApi({ action: 'berkasHapus', ...apiCredsRef.current, fileIds: ids }).catch(() => {}); };
+      const unggahFaktur = (e) => {
+        const file = e.target.files && e.target.files[0];
+        e.target.value = '';
+        if (!file) return;
+        setFakturProses('Membaca faktur pajak…');
+        berkasKeGambar(file).then(async (gambar) => {
+          let halaman;
+          if (isAPI) {
+            halaman = [];
+            for (let i = 0; i < gambar.length; i++) {
+              setFakturProses(`Mengunggah halaman ${i + 1} dari ${gambar.length}…`);
+              const r = await callApi({ action: 'berkasSimpan', ...apiCredsRef.current, data: gambar[i], nama: `faktur-pajak-${Date.now()}-${i + 1}.jpg` });
+              if (!r || !r.ok) throw new Error(r && r.error === 'ACTION_TIDAK_DIKENAL' ? 'Server belum diperbarui. Tempel Api.gs terbaru ke Apps Script (Terapkan → Kelola deployment → pensil → Versi baru), lalu unggah lagi.' : ((r && r.error) || 'Gagal mengunggah faktur pajak.'));
+              halaman.push({ fileId: r.fileId });
+            }
+            setBerkasCache(c => { const n = { ...c }; halaman.forEach((h, i) => { n[h.fileId] = gambar[i]; }); return n; });
+          } else halaman = gambar.map(data => ({ data }));
+          setSpjForm(f => f ? { ...f, faktur: { nama: file.name, halaman, diunggah: todayStr() } } : f);
+          setFormError('');
+        }).catch(err => setFormError((err && err.message) || 'Gagal membaca faktur pajak.')).then(() => setFakturProses(''));
+      };
+      // Cetak / unduh paket SPJ lengkap: gambar faktur pajak dari Drive dimuat dulu
+      const cetakSpj = async (r, opsi) => {
+        const perlu = ((r && r.faktur && r.faktur.halaman) || []).filter(h => h && h.fileId && !berkasCache[h.fileId]);
+        if (perlu.length && isAPI) {
+          setMemuatBerkas(true);
+          const baru = {};
+          for (const h of perlu) {
+            try { const res = await callApi({ action: 'berkasAmbil', ...apiCredsRef.current, fileId: h.fileId }); if (res && res.ok && res.data) baru[h.fileId] = res.data; } catch (err) { /* halaman faktur ditandai belum dimuat */ }
+          }
+          setBerkasCache(c => ({ ...c, ...baru }));
+          setMemuatBerkas(false);
+        }
+        setPrintData({ type: 'spj', item: r, surat: '', ...(opsi || {}) });
+      };
       const nomorBastSpj = (tgl) => nextBastNumber([...(bast || []), ...(spj || []).filter(s => s && s.id !== (spjForm && spjForm._edit)).map(s => ({ id: s.surat && s.surat.bast && s.surat.bast.nomor }))], tgl || todayStr());
       const simpanSpj = () => {
         const f = spjForm;
@@ -2326,6 +2416,7 @@
         const rec = { ...f, items, ppn: num(f.ppn), id: f._edit || `SPJ-${Date.now().toString(36).toUpperCase()}`, diubah: new Date().toISOString() };
         delete rec._edit;
         const daftar = f._edit ? (spj || []).map(x => x && x.id === f._edit ? rec : x) : [rec, ...(spj || [])];
+        buangBerkas(idFaktur(f._edit ? (spj || []).find(x => x && x.id === f._edit) : null).filter(id => idFaktur(rec).indexOf(id) < 0));
         setSpj(daftar);
         bersihkanKop(daftar);
         setSpjForm(null); setFormError('');
@@ -3009,6 +3100,35 @@
         return kunci.reduce((a, k) => a.concat(peta[k].map(fn => fn())), []);
       };
 
+      // Halaman faktur pajak (gambar hasil unggahan)
+      const halamanFaktur = (h, i) => {
+        const src = (h && (h.data || berkasCache[h.fileId])) || '';
+        return (
+          <div key={`faktur-${i}`} className="print-page-break max-w-4xl mx-auto bg-white p-2 print-area mb-6">
+            {src ? <img src={src} alt={`Faktur pajak halaman ${i + 1}`} className="block w-full h-auto" />
+              : <div className="py-24 text-center text-slate-400 text-sm border-2 border-dashed rounded-lg">Faktur pajak halaman {i + 1} belum dapat dimuat</div>}
+          </div>
+        );
+      };
+      // Susunan paket SPJ: 1 permintaan, 2 penawaran, 3 negosiasi, 4 SPK, 5 pemesanan, 6 pemeriksaan, 7 BAST SPJ,
+      // 8 invoice, 9 kwitansi, 10 surat jalan, 11 faktur pajak (opsional), 12 BAST dari menu BAST
+      const paketCetakSpj = (r0, pilih) => {
+        const r = spjLengkap(r0);
+        const el = (x) => ({ t: 'el', doc: x });
+        const surat = (k) => halamanSpj(r, k).map(el);
+        if (pilih) return surat(pilih);
+        const link = spjTautan(r);
+        const out = [...surat('permintaan')];
+        if (link.penawaran) out.push({ t: 'penawaran', doc: link.penawaran });
+        ['nego', 'spk', 'pesanan', 'periksa', 'bast'].forEach(k => out.push(...surat(k)));
+        if (link.invoice) out.push({ t: 'invoice', doc: link.invoice });
+        link.kwitansi.forEach(d => out.push({ t: 'kwitansi', doc: d }));
+        link.sj.forEach(d => out.push({ t: 'sj', doc: d }));
+        ((r.faktur && r.faktur.halaman) || []).forEach((h, i) => out.push(el(halamanFaktur(h, i))));
+        if (link.bast) out.push({ t: 'bast', doc: link.bast });
+        return out;
+      };
+
       if (printData) {
         const { type, item } = printData;
         if (type === 'lapkeu') {
@@ -3231,7 +3351,7 @@
 
             <div id="print-container" className="bg-transparent print-text-base">
               {type === 'spj' && (docsToPrint[0] || {}).kertas !== 'A4' && <style>{'@media print { @page { size: 215mm 330mm; margin: 10mm; } }'}</style>}
-              {docsToPrint.map((doc, index) => type === 'bast' ? halamanBast(doc, index) : type === 'spj' ? halamanSpj(doc, printData.surat) : (
+              {(type === 'spj' ? paketCetakSpj(docsToPrint[0], printData.surat) : docsToPrint.map(doc => ({ t: type, doc }))).map(({ t: type, doc }, index) => <React.Fragment key={'hal-' + index}>{type === 'el' ? doc : type === 'bast' ? halamanBast(doc, index) : (
                 <div key={doc?.id || index} className="print-page-break max-w-4xl mx-auto bg-white p-2 print-area text-slate-800 mb-6">
                   <div className="flex justify-between items-start border-b-[3px] border-slate-900 pb-3 mb-4">
                     <div className="w-[65%] flex items-center gap-4">
@@ -3356,7 +3476,7 @@
                     </div>
                   </div>
                 </div>
-              ))}
+              )}</React.Fragment>)}
             </div>
           </div>
         );
@@ -4107,7 +4227,7 @@
         const L = (label, el, hint) => <label className="block"><span className="block text-sm font-bold text-slate-700 mb-1">{label}{hint && <span className="font-normal text-slate-400"> — {hint}</span>}</span>{el}</label>;
         const pnwUrut = [...(penawaran || [])].filter(Boolean).sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
         const namaKop = (id) => ((kopSurat || []).find(k => k && k.id === id) || null);
-        const pratinjau = (surat) => { const rec = { ...f }; delete rec._edit; setPrintData({ type: 'spj', item: rec, surat: surat || '', pratinjau: true }); };
+        const pratinjau = (surat) => { const rec = { ...f }; delete rec._edit; if (surat) setPrintData({ type: 'spj', item: rec, surat, pratinjau: true }); else cetakSpj(rec, { pratinjau: true }); };
         const ringkas = (r) => spjHitung(spjLengkap(r));
 
         const kopPanel = () => {
@@ -4370,6 +4490,94 @@
           </div>
         );
 
+        const tabLampiran = () => {
+          const link = spjTautan(f);
+          const samaNama = (a) => { const x = String(a || '').trim().toLowerCase(); return !!x && (x === String(f.customer || '').trim().toLowerCase() || x === String(f.instansi || '').trim().toLowerCase()); };
+          const invUrut = [...(invoices || [])].filter(Boolean).sort((a, b) => (samaNama(b.customer) - samaNama(a.customer)) || String(b.date || '').localeCompare(String(a.date || '')));
+          const bastUrut = [...(bast || [])].filter(Boolean).sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+          const hal = (f.faktur && f.faktur.halaman) || [];
+          const gambar1 = hal[0] ? (hal[0].data || berkasCache[hal[0].fileId] || '') : '';
+          const ada = (ok, teks, kosong, opsional) => (
+            <span className={`text-xs font-bold ${ok ? 'text-emerald-700' : opsional ? 'text-slate-400' : 'text-amber-700'}`}>{ok ? `✓ ${teks}` : kosong}</span>
+          );
+          const susunan = [
+            ['Surat Permintaan Penawaran', ada(true, 'SPJ')],
+            ['Surat Penawaran', ada(!!link.penawaran, link.penawaran && link.penawaran.id, 'pilih penawaran di tab Data Umum')],
+            ['Dokumen Hasil Negosiasi', ada(true, 'SPJ')],
+            ['Surat Perintah Kerja (SPK)', ada(true, 'SPJ')],
+            ['Surat Pemesanan + Lampiran', ada(true, 'SPJ')],
+            ['Surat Hasil Pemeriksaan', ada(true, 'SPJ')],
+            ['Berita Acara Serah Terima Barang', ada(true, 'SPJ')],
+            ['Invoice', ada(!!link.invoice, link.invoice && link.invoice.id, 'belum dipilih')],
+            ['Kwitansi', ada(link.kwitansi.length > 0, link.kwitansi.map(k => k.id).join(', '), link.invoice ? 'belum ada untuk invoice ini' : 'ikut invoice')],
+            ['Surat Jalan', ada(link.sj.length > 0, link.sj.map(k => k.id).join(', '), link.invoice ? 'belum ada untuk invoice ini' : 'ikut invoice')],
+            ['Faktur Pajak', ada(hal.length > 0, `${hal.length} halaman`, 'opsional — belum diunggah', true)],
+            ['Berita Acara Serah Terima (menu BAST)', ada(!!link.bast, link.bast && link.bast.id, f.bastId === '__tidak' ? 'tidak disertakan' : 'belum ada', f.bastId === '__tidak')],
+          ];
+          return (
+            <div className="space-y-5">
+              <div className="bg-slate-50 border rounded-2xl p-4">
+                <p className="text-sm font-black text-slate-800 mb-2">Susunan paket SPJ saat dicetak / diunduh</p>
+                <ol className="space-y-1.5" aria-label="Susunan paket SPJ">
+                  {susunan.map(([nama, st], i) => (
+                    <li key={i} className="flex flex-wrap items-baseline justify-between gap-x-3 text-sm border-b border-slate-200/70 pb-1 last:border-0">
+                      <span><b className="inline-block w-6 text-slate-400">{i + 1}.</b>{nama}</span>{st}
+                    </li>
+                  ))}
+                </ol>
+              </div>
+
+              <section className="grid md:grid-cols-2 gap-4">
+                <div className="space-y-2">
+                  {L('Invoice terkait', (
+                    <select aria-label="Invoice terkait" value={f.invoiceId || ''} onChange={(e) => set('invoiceId', e.target.value)} className={inp + ' cursor-pointer'}>
+                      <option value="">— Pilih invoice —</option>
+                      {invUrut.map(i => <option key={i.id} value={i.id}>{i.id} · {i.customer} · {i.date} · {formatIDR(i.total)}</option>)}
+                    </select>
+                  ), 'kwitansi & surat jalan ikut otomatis')}
+                  {link.invoice && <p className="text-xs text-slate-500">Kwitansi: {link.kwitansi.length ? link.kwitansi.map(k => k.id).join(', ') : 'belum ada'} · Surat jalan: {link.sj.length ? link.sj.map(k => k.id).join(', ') : 'belum ada'}. Buat dari menu Invoice bila belum ada.</p>}
+                </div>
+                <div className="space-y-2">
+                  {L('Berita acara dari menu BAST', (
+                    <select aria-label="BAST menu" value={f.bastId || ''} onChange={(e) => set('bastId', e.target.value)} className={inp + ' cursor-pointer'}>
+                      <option value="">Otomatis (BAST dari invoice terkait)</option>
+                      {bastUrut.map(b => <option key={b.id} value={b.id}>{b.id} · {b.kepada || b.customer} · {b.date}</option>)}
+                      <option value="__tidak">Tidak disertakan</option>
+                    </select>
+                  ), 'urutan ke-12')}
+                </div>
+              </section>
+
+              <section className="bg-amber-50 border border-amber-200 rounded-2xl p-4 space-y-3">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-sm font-black text-slate-800">Faktur pajak <span className="font-semibold text-slate-500">(opsional)</span></p>
+                    <p className="text-xs text-slate-500">Unggah PDF faktur dari Coretax/e-Faktur atau fotonya. Faktur ikut tercetak sebagai urutan ke-11.</p>
+                  </div>
+                  <div className="flex gap-2 shrink-0">
+                    <label className="cursor-pointer bg-amber-600 hover:bg-amber-700 text-white px-4 py-2 rounded-xl text-sm font-bold flex items-center gap-2">
+                      <IconUpload size={16} /> {hal.length ? 'Ganti faktur' : 'Unggah faktur'}
+                      <input type="file" accept="application/pdf,image/*" aria-label="Unggah faktur pajak" onChange={unggahFaktur} className="hidden" />
+                    </label>
+                    {hal.length > 0 && <button type="button" onClick={() => set('faktur', null)} className="px-3 py-2 rounded-xl text-sm font-bold text-slate-600 bg-white border">Hapus</button>}
+                  </div>
+                </div>
+                {fakturProses && <p className="text-sm text-amber-800 font-semibold">{fakturProses}</p>}
+                {hal.length > 0 && (
+                  <div className="flex items-center gap-3">
+                    {gambar1 ? <img src={gambar1} alt="Faktur pajak halaman 1" className="w-20 h-28 object-cover object-top bg-white border rounded" /> : <div className="w-20 h-28 bg-white border rounded flex items-center justify-center text-[10px] text-slate-400 text-center px-1">tersimpan di Drive</div>}
+                    <p className="text-sm text-slate-700"><b>{f.faktur.nama}</b><span className="block text-xs text-slate-500">{hal.length} halaman{f.faktur.diunggah ? ` · diunggah ${f.faktur.diunggah}` : ''}</span></p>
+                  </div>
+                )}
+              </section>
+
+              <div className="flex flex-wrap gap-2">
+                <button type="button" onClick={() => pratinjau('')} className="px-4 py-2 font-bold text-sky-700 bg-sky-50 border border-sky-200 rounded-xl text-sm flex items-center gap-2"><IconPrinter size={16} /> Pratinjau / unduh paket lengkap</button>
+              </div>
+            </div>
+          );
+        };
+
         const urutanSalah = f ? spjCekUrutan(f) : '';
         return (
           <div className="space-y-6">
@@ -4380,6 +4588,7 @@
               </div>
               <div className="flex gap-2 p-2 bg-white border border-slate-200 rounded-2xl shadow-sm">
                 <button onClick={() => bukaSpj(null)} className="bg-sky-600 hover:bg-sky-700 text-white px-5 py-2.5 rounded-xl text-sm font-bold flex items-center gap-2"><IconPlus size={18} /> Buat SPJ</button>
+                {memuatBerkas && <div className="fixed inset-0 bg-slate-900/60 z-[60] flex items-center justify-center"><div className="bg-white rounded-2xl px-6 py-4 font-bold text-slate-700 shadow-xl">Memuat faktur pajak…</div></div>}
               </div>
             </div>
 
@@ -4408,8 +4617,8 @@
                       <td className="px-6 py-4 text-right font-bold text-slate-800 whitespace-nowrap">{formatIDR(ringkas(s).total)}</td>
                       <td className="px-6 py-4 text-center">
                         <div className="flex items-center justify-center gap-1.5 md:opacity-0 md:group-hover:opacity-100">
-                          <button title="Cetak semua surat" onClick={() => setPrintData({ type: 'spj', item: s, surat: '' })} className="p-1.5 text-slate-400 hover:text-sky-600"><IconPrinter size={18}/></button>
-                          <button title="Download PDF semua surat" onClick={() => setPrintData({ type: 'spj', item: s, surat: '', autoDownload: true })} className="p-1.5 text-slate-400 hover:text-rose-600"><IconDownload size={18}/></button>
+                          <button title="Cetak paket SPJ lengkap" onClick={() => cetakSpj(s)} className="p-1.5 text-slate-400 hover:text-sky-600"><IconPrinter size={18}/></button>
+                          <button title="Download PDF paket SPJ lengkap" onClick={() => cetakSpj(s, { autoDownload: true })} className="p-1.5 text-slate-400 hover:text-rose-600"><IconDownload size={18}/></button>
                           <button title="Ubah" onClick={() => ubahSpj(s0)} className="p-1.5 text-slate-400 hover:text-amber-500"><IconEdit size={18}/></button>
                           <button title="Hapus" onClick={() => setDeleteConfirm({ type: 'spj', id: s.id })} className="p-1.5 text-slate-400 hover:text-red-600"><IconTrash2 size={18}/></button>
                         </div>
@@ -4431,7 +4640,7 @@
                     <button onClick={() => setSpjForm(null)} className="p-2 text-slate-400 hover:text-slate-700 rounded-full"><IconX size={24} /></button>
                   </div>
                   <div className="flex gap-1 px-3 sm:px-6 pt-3 border-b border-slate-100 overflow-x-auto">
-                    {[['umum', 'Data Umum & Kop']].concat(SPJ_SURAT.map(([k, l], i) => [k, `${i + 1}. ${l}`])).map(([k, l]) => (
+                    {[['umum', 'Data Umum & Kop']].concat(SPJ_SURAT.map(([k, l], i) => [k, `${i + 1}. ${l}`])).concat([['lampiran', 'Dokumen terkait & faktur']]).map(([k, l]) => (
                       <button key={k} type="button" onClick={() => setSpjTab(k)} className={`px-3 py-2 text-sm font-bold whitespace-nowrap border-b-2 ${spjTab === k ? 'border-sky-600 text-sky-700' : 'border-transparent text-slate-500 hover:text-slate-700'}`}>{l}</button>
                     ))}
                   </div>
@@ -4444,11 +4653,12 @@
                     {spjTab === 'pesanan' && tabPesanan()}
                     {spjTab === 'periksa' && tabPeriksa()}
                     {spjTab === 'bast' && tabBast()}
+                    {spjTab === 'lampiran' && tabLampiran()}
                   </div>
                   <div className="p-4 border-t bg-slate-50 flex flex-wrap items-center justify-end gap-2">
                     {formError && <p className="text-sm text-rose-600 font-semibold mr-auto">{formError}</p>}
                     <button onClick={() => setSpjForm(null)} className="px-4 py-2 font-bold text-slate-600 rounded-xl">Batal</button>
-                    <button onClick={() => pratinjau('')} className="px-4 py-2 font-bold text-sky-700 bg-sky-50 border border-sky-200 rounded-xl">Pratinjau semua surat</button>
+                    <button onClick={() => pratinjau('')} className="px-4 py-2 font-bold text-sky-700 bg-sky-50 border border-sky-200 rounded-xl">Pratinjau paket SPJ</button>
                     <button onClick={simpanSpj} className="px-6 py-2 bg-sky-600 text-white font-bold rounded-xl">Simpan SPJ</button>
                   </div>
                 </div>
