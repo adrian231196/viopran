@@ -1,6 +1,6 @@
 /**
  * =====================================================================
- *  NVP OPERASIONAL — API aplikasi (Teknisi, Manager Operasional, Direktur)
+ *  NVP OPERASIONAL — API aplikasi (Teknisi, Operation, Administration, Direktur)
  * =====================================================================
  *  File ini ditambahkan ke project Apps Script "Portal PT Nuri" (bersama
  *  Code.gs dan Api.gs). Dipanggil dari doPost di Api.gs untuk action "ops...".
@@ -9,7 +9,11 @@
  *    NVP_Operasional_Data.json. Foto & laporan PDF tersimpan per klien:
  *    NVP Operasional / <nama klien> / Foto | Laporan.
  *  - Akun dibuat admin di portal (menu Pengguna) dengan peran Teknisi,
- *    Manager Operasional, atau Direktur.
+ *    Operation, Administration (peran 'manager'), atau Direktur.
+ *  - Alur tugas (pemeriksaan / refilling / pengadaan):
+ *    Administration membuat → Operation mengecek & menunjuk teknisi → teknisi
+ *    mengerjakan → Operation memeriksa hasil → diteruskan ke Administration →
+ *    Administration menyelesaikan. Administration & Direktur memantau semua tahap.
  *  - Pembayaran oleh Direktur otomatis dicatat ke Kas Keluar aplikasi DAN ke
  *    Pengeluaran di portal keuangan.
  *  - Notifikasi HP memakai Web Push (standar browser) dengan kunci VAPID yang
@@ -21,7 +25,8 @@
 
 var OPS_FILE_NAME = 'NVP_Operasional_Data.json';
 var OPS_FOLDER = 'NVP Operasional';
-var OPS_ROLES = ['teknisi', 'manager', 'direktur'];
+var OPS_ROLES = ['teknisi', 'operation', 'manager', 'direktur'];   // 'manager' = Administration
+var OPS_JENIS_TUGAS = ['pemeriksaan', 'refilling', 'pengadaan'];
 var OPS_SESSION_DAYS = 60;
 var OPS_VAPID_SUBJECT = 'mailto:admin@viopran.com';
 var OPS_COLS = ['tugas', 'pekerjaan', 'aju', 'kasKeluar'];
@@ -215,10 +220,11 @@ function opsView_(D, user) {
   var me = user.username, role = user.role;
   var tugas = D.tugas, pekerjaan = D.pekerjaan, aju = D.aju;
   if (role === 'teknisi') {
-    tugas = tugas.filter(function (t) { return (t.teknisiIds || []).indexOf(me) >= 0; });
+    tugas = tugas.filter(function (t) { return t.status !== 'cek_ops' && (t.teknisiIds || []).indexOf(me) >= 0; });
     pekerjaan = pekerjaan.filter(function (p) { return p.teknisiId === me; });
     aju = aju.filter(function (a) { return a.pemohonId === me; });
   }
+  if (role === 'operation') aju = [];
   var notifs = D.notifs.filter(function (n) { return n.toRole === role && (!n.toUser || n.toUser === me); }).slice(0, 150)
     .map(function (n) { return { id: n.id, t: n.t, toRole: n.toRole, toUser: n.toUser, dari: n.dari, title: n.title, body: n.body, link: n.link, read: (n.readBy || []).indexOf(me) >= 0 }; });
   return {
@@ -232,7 +238,13 @@ function opsView_(D, user) {
 // ---------------------------------------------------------------------
 // Sinkronisasi: terima perubahan per catatan sesuai hak peran
 // ---------------------------------------------------------------------
-var OPS_URUT_TUGAS = { baru: 0, dikerjakan: 1, selesai: 2 };
+// Alur tugas: cek_ops (Operation) → baru → dikerjakan (teknisi) → cek_hasil (Operation) → diteruskan (Administration) → selesai
+var OPS_TRANSISI_TUGAS = {
+  teknisi: { baru: ['dikerjakan'], dikerjakan: ['cek_hasil'] },
+  operation: { cek_ops: ['baru'], cek_hasil: ['diteruskan', 'dikerjakan'] },
+  manager: { diteruskan: ['selesai', 'cek_hasil'] },
+};
+function opsAdaOperation_() { return opsUsers_().some(function (u) { return u.role === 'operation'; }); }
 var OPS_TRANSISI_AJU = {
   teknisi: { dikembalikan: ['cek_manager'] },
   manager: { cek_manager: ['menunggu_direktur', 'dikembalikan'], dikembalikan: ['menunggu_direktur'] },
@@ -281,10 +293,18 @@ function opsSync_(D, user, body) {
     }
   });
 
-  // ---- tugas pemeriksaan
+  // ---- tugas (pemeriksaan / refilling / pengadaan)
+  var adaOps = null;
+  var punyaOps = function () { if (adaOps === null) adaOps = opsAdaOperation_(); return adaOps; };
+  var daftarTeknisi = function (ids) {
+    var tk = opsUsers_().filter(function (u) { return u.role === 'teknisi'; }).map(function (u) { return u.username; });
+    return (ids || []).filter(function (x, i, a) { return tk.indexOf(x) >= 0 && a.indexOf(x) === i; }).slice(0, 10);
+  };
+  var tglValid = function (s) { return /^\d{4}-\d{2}-\d{2}$/.test(s); };
+  var tugasKerja = function (x) { return x.jenis === 'refilling' || x.jenis === 'pengadaan'; };
   (ch.tugas || []).forEach(function (t) {
     var srv = cari('tugas', t.id);
-    // hapus tugas: hanya Manager Operasional & Direktur
+    // hapus tugas: hanya Administration & Direktur
     if (t && t.hapus) {
       if (!srv || (role !== 'manager' && role !== 'direktur')) return;
       D.tugas = D.tugas.filter(function (x) { return x.id !== srv.id; });
@@ -292,39 +312,77 @@ function opsSync_(D, user, body) {
       return;
     }
     if (!srv) {
+      // tugas baru: dibuat Administration → dicek Operation (bila belum ada akun Operation, langsung ke teknisi)
       if (role !== 'manager' || String(t.id).indexOf('tmp-') !== 0) return;
-      var teknisi = opsUsers_().filter(function (u) { return u.role === 'teknisi'; }).map(function (u) { return u.username; });
-      var ids = (t.teknisiIds || []).filter(function (x) { return teknisi.indexOf(x) >= 0; });
-      var mulai = /^\d{4}-\d{2}-\d{2}$/.test(t.tglMulai) ? t.tglMulai : now.slice(0, 10);
-      var units = (t.units || []).slice(0, 300).map(function (u, i) { return opsUnit_(u, i + 1); });
-      var rec = { id: opsNextNo_(D, 'TP', mulai), tempat: str(t.tempat, 120), alamat: str(t.alamat, 200), tglMulai: mulai, tglSelesai: /^\d{4}-\d{2}-\d{2}$/.test(t.tglSelesai) ? t.tglSelesai : mulai,
-        jumlah: units.length, type: str(t.type, 60), berat: str(t.berat, 30), rows: opsRows_(t.rows), teknisiIds: ids, catatan: str(t.catatan, 500), units: units,
-        sumber: t.sumber ? map(t.sumber) : null, status: 'baru', dibuatOleh: me, history: [], rev: 1 };
+      var jenis = OPS_JENIS_TUGAS.indexOf(t.jenis) >= 0 ? t.jenis : 'pemeriksaan';
+      var mulai = tglValid(t.tglMulai) ? t.tglMulai : now.slice(0, 10);
+      var rows = opsRows_(t.rows);
+      var units = jenis === 'pemeriksaan' ? (t.units || []).slice(0, 300).map(function (u, i) { return opsUnit_(u, i + 1); }) : [];
+      var usulan = daftarTeknisi(t.usulanIds || t.teknisiIds);
+      var langsung = !punyaOps() && usulan.length > 0;
+      var rec = { id: opsNextNo_(D, 'TP', mulai), jenis: jenis, tempat: str(t.tempat, 120), alamat: str(t.alamat, 200), tglMulai: mulai, tglSelesai: tglValid(t.tglSelesai) ? t.tglSelesai : mulai,
+        jumlah: jenis === 'pemeriksaan' ? units.length : opsJumlah_(rows), type: str(t.type, 60), berat: str(t.berat, 30), rows: rows,
+        teknisiIds: langsung ? usulan : [], usulanIds: usulan, catatan: str(t.catatan, 500), catatanOps: '', operationId: null, units: units, hasil: null,
+        sumber: t.sumber ? map(t.sumber) : null, status: langsung ? 'baru' : 'cek_ops', dibuatOleh: me, history: [], rev: 1 };
       gabungRiwayat(rec, t);
       idMap[t.id] = rec.id; ingatTmp(t.id, rec.id);
       D.tugas.unshift(rec);
       if (rec.sumber) { var pk = cari('pekerjaan', rec.sumber); if (pk && (!pk.taskId || String(pk.taskId).indexOf('tmp-') === 0)) { pk.taskId = rec.id; pk.rev = (pk.rev || 0) + 1; } }
       return;
     }
-    if (role !== 'teknisi' || (srv.teknisiIds || []).indexOf(me) < 0) return;
     var berubah = false;
-    // unit: terima per unit yang diubah lebih baru (dua teknisi bisa mengisi bersamaan)
-    (t.units || []).forEach(function (u, i) {
-      if (!srv.units[i] || !u) return;
-      if ((Number(u.t) || 0) > (Number(srv.units[i].t) || 0) && srv.status !== 'selesai') {
-        var nu = opsUnit_(u, srv.units[i].no);
-        nu.foto = opsSimpanFoto_(u.foto, srv.tempat, 2);
-        nu.t = Number(u.t); nu.by = me;
-        srv.units[i] = nu; berubah = true;
+    var st = (t.status === 'selesai' || t.status === 'diteruskan') && role === 'teknisi' ? 'cek_hasil' : t.status;   // teknisi selalu "kirim hasil"; server yang menentukan ke Operation atau langsung Administration (versi lama mengirim "selesai")
+    if (role === 'teknisi') {
+      if (srv.status === 'cek_ops' || (srv.teknisiIds || []).indexOf(me) < 0) return;
+      var bolehIsi = srv.status === 'baru' || srv.status === 'dikerjakan';
+      // unit pemeriksaan: terima per unit yang diubah lebih baru (dua teknisi bisa mengisi bersamaan)
+      if (bolehIsi && !tugasKerja(srv)) (t.units || []).forEach(function (u, i) {
+        if (!srv.units[i] || !u) return;
+        if ((Number(u.t) || 0) > (Number(srv.units[i].t) || 0)) {
+          var nu = opsUnit_(u, srv.units[i].no);
+          nu.foto = opsSimpanFoto_(u.foto, srv.tempat, 2);
+          nu.t = Number(u.t); nu.by = me;
+          srv.units[i] = nu; berubah = true;
+        }
+      });
+      // hasil refilling / pengadaan
+      if (bolehIsi && tugasKerja(srv) && t.hasil && typeof t.hasil === 'object') {
+        srv.hasil = { tgl: tglValid(t.hasil.tgl) ? t.hasil.tgl : now.slice(0, 10), rows: opsRows_(t.hasil.rows), catatan: str(t.hasil.catatan, 500),
+          foto: opsSimpanFoto_(t.hasil.foto, srv.tempat, 6), oleh: me };
+        berubah = true;
       }
-    });
-    var st = t.status;
-    if (OPS_URUT_TUGAS[st] > OPS_URUT_TUGAS[srv.status]) {
-      var semua = srv.units.every(function (u) { return u.tekanan && u.kedaluwarsa && u.selang && u.handle && u.pin; });
-      if (st === 'dikerjakan' || (st === 'selesai' && semua)) {
+    }
+    if (st && st !== srv.status) {
+      var peran = role === 'manager' && !punyaOps() ? ['manager', 'operation'] : [role];   // tanpa akun Operation, Administration mengambil alih langkahnya
+      var boleh = [];
+      peran.forEach(function (r) { boleh = boleh.concat(((OPS_TRANSISI_TUGAS[r] || {})[srv.status]) || []); });
+      if (role === 'manager' && !punyaOps() && srv.status === 'diteruskan') boleh.push('dikerjakan');   // tanpa Operation: kembalikan langsung ke teknisi
+      if (role === 'teknisi' && (srv.teknisiIds || []).indexOf(me) < 0) boleh = [];
+      if (boleh.indexOf(st) < 0) {
+        conflicts.push({ col: 'tugas', id: srv.id, pesan: 'Tugas sudah diproses (' + srv.status + ') — data dimuat ulang.' });
+      } else if (st === 'baru') {
+        var ids = daftarTeknisi(t.teknisiIds);
+        if (!ids.length) conflicts.push({ col: 'tugas', id: srv.id, pesan: 'Pilih minimal satu teknisi.' });
+        else {
+          srv.teknisiIds = ids; srv.operationId = me; srv.catatanOps = str(t.catatanOps, 500);
+          if (tglValid(t.tglMulai)) srv.tglMulai = t.tglMulai;
+          if (tglValid(t.tglSelesai) && t.tglSelesai >= srv.tglMulai) srv.tglSelesai = t.tglSelesai;
+          srv.status = 'baru'; berubah = true;
+        }
+      } else if (st === 'cek_hasil') {
+        var lengkap = tugasKerja(srv)
+          ? !!(srv.hasil && srv.hasil.rows.length && (srv.hasil.foto || []).length)
+          : srv.units.every(function (u) { return u.tekanan && u.kedaluwarsa && u.selang && u.handle && u.pin; });
+        if (role === 'teknisi' && !lengkap) conflicts.push({ col: 'tugas', id: srv.id, pesan: tugasKerja(srv) ? 'Lengkapi hasil pekerjaan dan foto.' : 'Belum semua APAR diperiksa.' });
+        else {
+          srv.status = role === 'teknisi' && !punyaOps() ? 'diteruskan' : 'cek_hasil';
+          if (role === 'teknisi') { srv.dikirimAt = now; events.push({ jenis: 'pdfTugas', id: srv.id }); }
+          berubah = true;
+        }
+      } else {
         srv.status = st; berubah = true;
-        if (st === 'selesai') { srv.selesaiAt = now; events.push({ jenis: 'pdfTugas', id: srv.id }); }
-      } else conflicts.push({ col: 'tugas', id: srv.id, pesan: 'Belum semua APAR diperiksa.' });
+        if (st === 'selesai') srv.selesaiAt = now;
+      }
     }
     gabungRiwayat(srv, t);
     if (berubah) srv.rev = (srv.rev || 0) + 1;
@@ -435,7 +493,7 @@ function opsSync_(D, user, body) {
       if (ev.jenis === 'bayar') opsCatatPembayaran_(D, cari('aju', ev.id), user);
       if (ev.jenis === 'manual' || ev.jenis === 'lunasManual') opsTulisManual_(D, cari('kasKeluar', ev.id));
       if (ev.jenis === 'hapusManual') opsHapusManual_(D, ev.id);
-      if (ev.jenis === 'pdfTugas') { var tg = cari('tugas', ev.id); tg.pdf = opsPdfTugas_(tg); }
+      if (ev.jenis === 'pdfTugas') { var tg = cari('tugas', ev.id); tg.pdf = (tg.jenis && tg.jenis !== 'pemeriksaan') ? opsPdfTugasKerja_(tg) : opsPdfTugas_(tg); }
       if (ev.jenis === 'pdfPekerjaan') { var pk = cari('pekerjaan', ev.id); pk.pdf = opsPdfPekerjaan_(pk); }
     } catch (e) { conflicts.push({ id: ev.id, pesan: 'Proses lanjutan gagal: ' + e.message }); }
   });
@@ -549,8 +607,34 @@ function opsPdfTugas_(t) {
     }
     h += '</table>';
   }
-  h += '<table style="width:100%;margin-top:24px"><tr><td></td><td style="width:200px;text-align:center;font-size:10px">Jakarta, ' + opsTgl_(Utilities.formatDate(new Date(), NVP_TIMEZONE, 'yyyy-MM-dd')) + '<br><br><br><br>________________________<br><b>Manager Operasional</b></td></tr></table>';
+  h += '<table style="width:100%;margin-top:24px"><tr><td></td><td style="width:200px;text-align:center;font-size:10px">Jakarta, ' + opsTgl_(Utilities.formatDate(new Date(), NVP_TIMEZONE, 'yyyy-MM-dd')) + '<br><br><br><br>________________________<br><b>Administration</b></td></tr></table>';
   return opsSimpanPdf_(h, t.tempat, 'Laporan Pemeriksaan ' + t.id.replace(/\//g, '-') + '.pdf');
+}
+/** Laporan tugas refilling / pengadaan (dari perintah Administration). */
+function opsPdfTugasKerja_(t) {
+  var jenis = t.jenis === 'pengadaan' ? 'Pengadaan' : 'Refilling';
+  var hs = t.hasil || { rows: [], foto: [] };
+  var tot = function (rows) { return (rows || []).reduce(function (s, r) { return s + (Number(r.jumlah) || 0); }, 0); };
+  var h = opsKop_('LAPORAN ' + jenis.toUpperCase() + ' APAR', t.id) +
+    '<table style="font-size:10px;margin-bottom:8px"><tr><td style="width:120px;color:#555">Konsumen</td><td><b>' + opsEsc_(t.tempat) + (t.alamat ? ' — ' + opsEsc_(t.alamat) : '') + '</b></td></tr>' +
+    '<tr><td style="color:#555">Jadwal</td><td><b>' + opsTgl_(t.tglMulai) + ' s.d. ' + opsTgl_(t.tglSelesai) + '</b></td></tr>' +
+    '<tr><td style="color:#555">Tanggal pengerjaan</td><td><b>' + opsTgl_(hs.tgl) + '</b></td></tr>' +
+    '<tr><td style="color:#555">Teknisi</td><td><b>' + opsEsc_((t.teknisiIds || []).map(opsNamaUser_).join(', ')) + '</b></td></tr>' +
+    (t.operationId ? '<tr><td style="color:#555">Dicek oleh (Operation)</td><td><b>' + opsEsc_(opsNamaUser_(t.operationId)) + '</b></td></tr>' : '') + '</table>' +
+    '<table class="g"><tr><th>No</th><th>Type APAR</th><th>Berat</th><th>Rencana</th><th>Dikerjakan</th></tr>' +
+    (hs.rows || []).map(function (r, i) {
+      var rencana = (t.rows || []).filter(function (x) { return x.type === r.type && x.berat === r.berat; }).reduce(function (s, x) { return s + x.jumlah; }, 0);
+      return '<tr><td>' + (i + 1) + '</td><td>' + opsEsc_(r.type) + '</td><td>' + opsEsc_(r.berat) + '</td><td>' + (rencana || '-') + '</td><td>' + r.jumlah + ' unit</td></tr>';
+    }).join('') + '<tr><td colspan="3" style="text-align:right"><b>Total</b></td><td><b>' + tot(t.rows) + '</b></td><td><b>' + tot(hs.rows) + ' unit</b></td></tr></table>' +
+    (hs.catatan ? '<p style="font-size:10px"><b>Catatan teknisi:</b> ' + opsEsc_(hs.catatan) + '</p>' : '');
+  var foto = (hs.foto || []).filter(function (f) { return f.fileId; }).map(function (f) { return opsDataUri_(f.fileId); });
+  if (foto.length) {
+    h += '<p style="font-weight:bold;margin-top:12px">Foto pengerjaan</p><table style="width:100%">';
+    for (var i = 0; i < foto.length; i += 2) h += '<tr>' + foto.slice(i, i + 2).map(function (src) { return '<td style="width:50%;padding:3px"><img src="' + src + '" style="width:100%"></td>'; }).join('') + '</tr>';
+    h += '</table>';
+  }
+  h += '<table style="width:100%;margin-top:24px"><tr><td></td><td style="width:200px;text-align:center;font-size:10px">Jakarta, ' + opsTgl_(Utilities.formatDate(new Date(), NVP_TIMEZONE, 'yyyy-MM-dd')) + '<br><br><br><br>________________________<br><b>Administration</b></td></tr></table>';
+  return opsSimpanPdf_(h, t.tempat, 'Laporan ' + jenis + ' ' + t.id.replace(/\//g, '-') + '.pdf');
 }
 function opsPdfPekerjaan_(p) {
   var h = opsKop_('DOKUMENTASI ' + String(p.jenis).toUpperCase() + ' APAR', p.id) +
