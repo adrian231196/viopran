@@ -20,7 +20,7 @@
  *    boleh diubah — data lain dipertahankan apa adanya.
  *
  *  APLIKASI NVP OPERASIONAL (viopran.com/app)
- *  - Akun peran Teknisi / Manager Operasional / Direktur dibuat di menu Pengguna
+ *  - Akun peran Teknisi / Operation / Administration / Direktur dibuat di menu Pengguna
  *    yang sama, khusus untuk aplikasi (tidak bisa masuk portal keuangan).
  *  - Semua action "ops..." ditangani OpsApi.gs.
  *
@@ -39,14 +39,14 @@
  */
 
 var NVP_TIMEZONE = 'Asia/Jakarta';
-var NVP_ROLES = ['admin', 'staff', 'teknisi', 'manager', 'direktur'];
-var NVP_ROLES_APLIKASI = ['teknisi', 'manager', 'direktur'];
+var NVP_ROLES = ['admin', 'staff', 'teknisi', 'operation', 'manager', 'direktur'];   // 'manager' tampil sebagai Administration
+var NVP_ROLES_APLIKASI = ['teknisi', 'operation', 'manager', 'direktur'];
 var NVP_BACKUP_FOLDER = 'NVP Backup';
 
 // ---- Daftar menu & data yang dipakai tiap menu (harus sama dengan index.html)
-var NVP_MENUS = ['kalender', 'penawaran', 'invoice', 'suratjalan', 'kwitansi', 'pengeluaran', 'stok', 'labarugi', 'neraca', 'pajak', 'bukubesar', 'datakeu'];
+var NVP_MENUS = ['kalender', 'penawaran', 'invoice', 'suratjalan', 'kwitansi', 'bast', 'spj', 'pengeluaran', 'stok', 'labarugi', 'neraca', 'pajak', 'bukubesar', 'datakeu'];
 var NVP_STAFF_DEFAULT = ['kalender', 'penawaran', 'invoice', 'suratjalan', 'kwitansi', 'pengeluaran'];
-var NVP_DATA_KEYS = ['penawaran', 'invoices', 'expenses', 'suratJalan', 'kwitansi', 'assets', 'cashTx', 'ledger', 'stok'];
+var NVP_DATA_KEYS = ['penawaran', 'invoices', 'expenses', 'suratJalan', 'kwitansi', 'bast', 'spj', 'kopSurat', 'assets', 'cashTx', 'ledger', 'stok'];
 var NVP_LAPORAN_READ = ['invoices', 'expenses', 'assets', 'cashTx', 'ledger', 'stok'];
 var NVP_MENU_DATA = {
   kalender:    { read: ['invoices'],                           write: [] },
@@ -54,6 +54,8 @@ var NVP_MENU_DATA = {
   invoice:     { read: ['invoices', 'suratJalan', 'kwitansi', 'stok'], write: ['invoices', 'suratJalan', 'kwitansi'] }, // SJ & kwitansi otomatis
   suratjalan:  { read: ['suratJalan'],                         write: ['suratJalan'] },
   kwitansi:    { read: ['kwitansi'],                           write: ['kwitansi'] },
+  bast:        { read: ['bast', 'invoices'],                   write: ['bast'] },   // Berita Acara Serah Terima (isi dari invoice)
+  spj:         { read: ['spj', 'kopSurat', 'penawaran', 'bast', 'invoices', 'kwitansi', 'suratJalan'], write: ['spj', 'kopSurat'] }, // SPJ: surat dari penawaran + kop; paket ikut invoice, kwitansi, surat jalan, BAST
   pengeluaran: { read: ['expenses', 'stok'],                   write: ['expenses'] },
   stok:        { read: ['stok', 'invoices', 'expenses', 'assets', 'cashTx', 'ledger'], write: ['stok'] },
   labarugi:    { read: NVP_LAPORAN_READ,                       write: [] },
@@ -143,6 +145,13 @@ function doPost(e) {
         out = { ok: hasil.terkirim > 0, error: hasil.terkirim > 0 ? '' : ('Gagal mengirim: ' + (hasil.alasan || 'bot belum aktif / token kosong')), wa: opsWaInfo_() };
       } else out = { ok: true, wa: opsWaInfo_() };
 
+    } else if (body.action === 'berkasSimpan' || body.action === 'berkasAmbil' || body.action === 'berkasHapus') {
+      // Lampiran SPJ (faktur pajak) disimpan sebagai berkas di Drive, bukan di dalam data portal
+      if (user.role !== 'admin' && (user.menus || []).indexOf('spj') < 0) return nvpJson_({ ok: false, error: 'TIDAK_DIIZINKAN' });
+      if (body.action === 'berkasSimpan') out = { ok: true, fileId: nvpBerkasSimpan_(body.data, body.nama) };
+      else if (body.action === 'berkasAmbil') out = { ok: true, data: nvpBerkasAmbil_(body.fileId) };
+      else { nvpBerkasHapus_(body.fileIds); out = { ok: true }; }
+
     } else {
       out = { ok: false, error: 'ACTION_TIDAK_DIKENAL' };
     }
@@ -150,6 +159,38 @@ function doPost(e) {
     out = { ok: false, error: String((err && err.message) || err) };
   }
   return nvpJson_(out);
+}
+
+// ---------------------------------------------------------------------
+// Berkas lampiran portal (faktur pajak SPJ) — folder Drive "NVP Berkas Portal"
+// ---------------------------------------------------------------------
+var NVP_BERKAS_FOLDER = 'NVP Berkas Portal';
+function nvpBerkasFolder_() {
+  var it = DriveApp.getFoldersByName(NVP_BERKAS_FOLDER);
+  return it.hasNext() ? it.next() : DriveApp.createFolder(NVP_BERKAS_FOLDER);
+}
+function nvpBerkasSimpan_(dataUrl, nama) {
+  var m = /^data:(image\/(?:jpeg|png|webp));base64,(.+)$/.exec(String(dataUrl || ''));
+  if (!m) throw new Error('Berkas harus berupa gambar.');
+  var bytes = Utilities.base64Decode(m[2]);
+  if (bytes.length > 4 * 1024 * 1024) throw new Error('Berkas terlalu besar (maks. 4 MB per halaman).');
+  var n = String(nama || 'berkas.jpg').replace(/[^\w.\-]+/g, '-').slice(0, 80) || 'berkas.jpg';
+  return nvpBerkasFolder_().createFile(Utilities.newBlob(bytes, m[1], n)).getId();
+}
+/** Hanya berkas di folder lampiran portal yang boleh dibaca / dibuang. */
+function nvpBerkasDiFolder_(fileId) {
+  var f = DriveApp.getFileById(String(fileId || ''));
+  var folderId = nvpBerkasFolder_().getId();
+  var p = f.getParents();
+  while (p.hasNext()) if (p.next().getId() === folderId) return f;
+  throw new Error('Berkas tidak ditemukan.');
+}
+function nvpBerkasAmbil_(fileId) {
+  var b = nvpBerkasDiFolder_(fileId).getBlob();
+  return 'data:' + b.getContentType() + ';base64,' + Utilities.base64Encode(b.getBytes());
+}
+function nvpBerkasHapus_(ids) {
+  (ids || []).slice(0, 20).forEach(function (id) { try { nvpBerkasDiFolder_(id).setTrashed(true); } catch (e) {} });
 }
 
 // ---------------------------------------------------------------------
