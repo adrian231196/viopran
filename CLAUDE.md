@@ -33,6 +33,7 @@
 - Surat jalan, kwitansi, dan BAST dibuat dari invoice (terhubung lewat field `invoiceId`).
 - SPJ (`spj`) dibuat dari penawaran (`penawaranId`): 6 surat berurutan (permintaan penawaran, negosiasi, SPK, pemesanan + lampiran, pemeriksaan, BAST). Kop unggahan disimpan di `kopSurat` (gambar JPEG terkompres) dan dirujuk lewat `kopId`; kop yang tidak dipakai SPJ mana pun dibuang otomatis saat simpan/hapus. Cetak/PDF memakai kertas F4 (215×330 mm) kecuali dipilih A4.
 - Paket SPJ (unduh dari menu SPJ) berurutan: permintaan penawaran, penawaran (`penawaranId`), negosiasi, SPK, pemesanan+lampiran, pemeriksaan, BAST SPJ, invoice (`invoiceId`), kwitansi & surat jalan (ikut `invoiceId`), faktur pajak, BAST menu (`bastId`, kosong = ikut invoice). Faktur pajak diunggah sebagai gambar per halaman ke folder Drive "NVP Berkas Portal" (action `berkasSimpan/berkasAmbil/berkasHapus` di Api.gs); data SPJ hanya menyimpan `fileId`.
+- Form invoice bisa diisi dari gambar/PDF pesanan SIPLah / e-Katalog: action `bacaGambar` (Api.gs) memanggil AI Google Gemini; API key di Properti skrip `NVP_GEMINI_KEY` (opsional `NVP_GEMINI_MODEL`). Harga di invoice = DPP; potongan PPh diatur agar "diterima di rekening" sama dengan nominal bersih di gambar (`bacaanKeInvoice` di index.html).
 - Pengeluaran yang berasal dari aplikasi HP (`sumber: 'NVP Operasional'`) dikunci di portal; hanya bisa diubah/dihapus lewat aplikasi.
 
 ## Aplikasi HP (data Drive `NVP_Operasional_Data.json`)
