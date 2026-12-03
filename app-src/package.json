@@ -1,0 +1,11 @@
+{
+  "name": "nvp-operasional-src",
+  "private": true,
+  "description": "Sumber aplikasi NVP Operasional (viopran.com/app). Build: bash build.sh",
+  "devDependencies": {
+    "@babel/core": "7.29.17",
+    "@babel/preset-react": "7.29.17",
+    "tailwindcss": "3.4.19",
+    "terser": "5.51.4"
+  }
+}
