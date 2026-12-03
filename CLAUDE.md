@@ -15,15 +15,15 @@
 ## Susunan file
 - `index.html` — website perusahaan + **portal keuangan** (`#portal`). Satu file: React 18 UMD + Babel standalone (JSX dikompilasi di browser) + Tailwind CDN + html2pdf. Kode ada di `<script type="text/babel">`.
 - `config.js` — `API_URL` (Web App Apps Script). Dikosongkan = mode lokal (data hanya di browser, untuk uji coba).
-- `app/` — aplikasi HP **NVP Operasional** (PWA, viopran.com/app) untuk Teknisi, Manager Operasional, Direktur.
-  `app/app.js` adalah hasil build yang sudah dipadatkan (minified). **Kode sumbernya tidak ada di repo.** Bila aplikasi perlu diubah,
-  buat ulang dulu kode sumber yang mudah dibaca (mis. `app-src/app.jsx` + skrip build Babel/terser/Tailwind) dari `app.js`, lalu simpan di repo.
-  `app/sw.js` memakai `const VERSI` untuk nama cache — ganti nilainya setiap rilis agar HP memasang versi baru otomatis.
+- `app/` — aplikasi HP **NVP Operasional** (PWA, viopran.com/app) untuk Administration, Operation, Teknisi, Direktur.
+  `app/app.js` dan `app/styles.css` adalah **hasil build** — jangan diedit langsung. Kode sumber: **`app-src/app.jsx`** (React 18 UMD, Tailwind 3).
+  Setelah mengubah `app-src/app.jsx`: `cd app-src && npm install` (sekali), lalu `bash app-src/build.sh` → menulis `app/app.js`, `app/styles.css`,
+  dan mengganti `const VERSI` di `app/sw.js` (nama cache) agar HP memasang versi baru otomatis.
 - `apps-script/Code.gs` (doGet & penyimpanan Drive), `apps-script/Api.gs` (login, hak akses menu, simpan/muat data portal, Bot WhatsApp),
   `apps-script/OpsApi.gs` (semua action `ops…` untuk aplikasi HP: tugas, laporan kerja, pengajuan gaji/pembayaran, kas keluar, notifikasi push & WhatsApp).
 
 ## Data portal (file Drive `NVP_Finance_Data.json`)
-- Kunci: `penawaran, invoices, expenses, suratJalan, kwitansi, bast, assets, cashTx, ledger, stok`.
+- Kunci: `penawaran, invoices, expenses, suratJalan, kwitansi, bast, spj, kopSurat, assets, cashTx, ledger, stok`.
 - Menambah jenis data/menu baru harus diselaraskan di tiga tempat:
   1. `index.html`: `MENU_DEF`, state React, `applyLoadedData`, `normalizeDb`, `dataToSave`, backup/pulihkan.
   2. `apps-script/Api.gs`: `NVP_MENUS`, `NVP_DATA_KEYS`, `NVP_MENU_DATA` (hak baca/tulis per menu untuk akun staff).
@@ -31,10 +31,19 @@
 - Mesin pembukuan ada di antara `//LEDGER-START` dan `//LEDGER-END` di `index.html` (fungsi murni, SAK EMKM basis akrual; PPN 12% × DPP nilai lain 11/12; PPh dipungut/dipotong pembeli; HPP & stok rata-rata).
 - Nomor dokumen bersifat **permanen** (tidak dinomori ulang saat ada yang dihapus). Format: `0001/INV-PPN/NVP/APK-SERT/2026`; BAST: `001/NVP/APK/APAR/BAST/2026`.
 - Surat jalan, kwitansi, dan BAST dibuat dari invoice (terhubung lewat field `invoiceId`).
+- SPJ (`spj`) dibuat dari penawaran (`penawaranId`): 6 surat berurutan (permintaan penawaran, negosiasi, SPK, pemesanan + lampiran, pemeriksaan, BAST). Kop unggahan disimpan di `kopSurat` (gambar JPEG terkompres) dan dirujuk lewat `kopId`; kop yang tidak dipakai SPJ mana pun dibuang otomatis saat simpan/hapus. Cetak/PDF memakai kertas F4 (215×330 mm) kecuali dipilih A4.
+- Paket SPJ (unduh dari menu SPJ) berurutan: permintaan penawaran, penawaran (`penawaranId`), negosiasi, SPK, pemesanan+lampiran, pemeriksaan, BAST SPJ, invoice (`invoiceId`), kwitansi & surat jalan (ikut `invoiceId`), faktur pajak, BAST menu (`bastId`, kosong = ikut invoice). Faktur pajak diunggah sebagai gambar per halaman ke folder Drive "NVP Berkas Portal" (action `berkasSimpan/berkasAmbil/berkasHapus` di Api.gs); data SPJ hanya menyimpan `fileId`.
 - Pengeluaran yang berasal dari aplikasi HP (`sumber: 'NVP Operasional'`) dikunci di portal; hanya bisa diubah/dihapus lewat aplikasi.
 
 ## Aplikasi HP (data Drive `NVP_Operasional_Data.json`)
-- Peran: `teknisi`, `manager`, `direktur` (akun dibuat admin di portal → menu Pengguna).
+- Peran (kode → nama tampil): `manager` → **Administration**, `operation` → **Operation**, `teknisi` → Teknisi, `direktur` → Direktur.
+  Akun dibuat admin di portal → menu Pengguna. Kode `manager` sengaja dipertahankan agar akun & data lama tetap berjalan.
+- Tugas (`tugas`) punya `jenis`: `pemeriksaan` (tabel per unit `units`) atau `refilling`/`pengadaan` (rencana `rows`, hasil teknisi `hasil {tgl, rows, foto, catatan}`).
+- Alur status tugas: `cek_ops` (dibuat Administration, dicek Operation) → `baru` (teknisi ditunjuk Operation) → `dikerjakan` → `cek_hasil`
+  (hasil dicek Operation) → `diteruskan` (diperiksa Administration) → `selesai`. Dikembalikan: `cek_hasil`→`dikerjakan`, `diteruskan`→`cek_hasil`.
+  Aturan transisi di `OPS_TRANSISI_TUGAS` (OpsApi.gs). Bila belum ada akun Operation, Administration mengambil langkah Operation dan hasil teknisi langsung `diteruskan`.
+  Administration & Direktur memantau seluruh alur (Beranda “Pantau alur tugas” + “Alur tugas” di detail).
+- Laporan kerja on job teknisi (`pekerjaan`, tombol Lapor Kerja) tetap terpisah dari tugas.
 - Bisa offline: perubahan disimpan di IndexedDB HP lalu dikirim lewat `opsSync`.
 - Bot WhatsApp memakai Fonnte; token disimpan di Script Properties (`NVP_WA`), bukan di kode.
 
