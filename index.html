@@ -547,30 +547,31 @@
       sc.onerror = () => gagal(new Error('Pembaca PDF gagal dimuat. Periksa koneksi internet lalu coba lagi.'));
       document.head.appendChild(sc);
     });
-    async function berkasKeGambar(file) {
+    async function berkasKeGambar(file, opsi) {
+      const o = { lebar: 1400, maksHalaman: 6, kualitas: 0.8, ambilAwal: false, ...(opsi || {}) };
       const kanvas = (w, h) => { const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w)); c.height = Math.max(1, Math.round(h)); const g = c.getContext('2d'); g.fillStyle = '#ffffff'; g.fillRect(0, 0, c.width, c.height); return [c, g]; };
       if (/pdf$/i.test(file.type || '') || /\.pdf$/i.test(file.name || '')) {
         const lib = await muatPdfJs();
         const pdf = await lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
-        if (pdf.numPages > 6) throw new Error('Faktur pajak maksimal 6 halaman.');
+        if (pdf.numPages > o.maksHalaman && !o.ambilAwal) throw new Error('Faktur pajak maksimal 6 halaman.');
         const hasil = [];
-        for (let i = 1; i <= pdf.numPages; i++) {
+        for (let i = 1; i <= Math.min(pdf.numPages, o.maksHalaman); i++) {
           const page = await pdf.getPage(i);
           const v1 = page.getViewport({ scale: 1 });
-          const vp = page.getViewport({ scale: Math.min(3, 1400 / v1.width) });
+          const vp = page.getViewport({ scale: Math.min(3, o.lebar / v1.width) });
           const [c, g] = kanvas(vp.width, vp.height);
           await page.render({ canvasContext: g, viewport: vp }).promise;
-          hasil.push(c.toDataURL('image/jpeg', 0.8));
+          hasil.push(c.toDataURL('image/jpeg', o.kualitas));
         }
         return hasil;
       }
-      if (!/^image\//.test(file.type || '')) throw new Error('Pilih file faktur pajak berupa PDF atau gambar (JPG/PNG).');
+      if (!/^image\//.test(file.type || '')) throw new Error(o.ambilAwal ? 'Pilih gambar (JPG/PNG) atau PDF.' : 'Pilih file faktur pajak berupa PDF atau gambar (JPG/PNG).');
       const url = await new Promise((ok, gagal) => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.onerror = () => gagal(new Error('File tidak bisa dibaca.')); fr.readAsDataURL(file); });
       const img = await new Promise((ok, gagal) => { const im = new Image(); im.onload = () => ok(im); im.onerror = () => gagal(new Error('Gambar tidak bisa dibuka.')); im.src = url; });
-      const sk = Math.min(1, 1400 / (img.naturalWidth || 1));
+      const sk = Math.min(1, o.lebar / (img.naturalWidth || 1));
       const [c, g] = kanvas(img.naturalWidth * sk, img.naturalHeight * sk);
       g.drawImage(img, 0, 0, c.width, c.height);
-      return [c.toDataURL('image/jpeg', 0.8)];
+      return [c.toDataURL('image/jpeg', o.kualitas)];
     }
 
     const pad2 = (n) => String(n).padStart(2, '0');
@@ -645,6 +646,52 @@
     };
     const invPphPotong = (inv) => (inv && PPH_POTONG[inv.pphJenis]) ? Math.max(0, Math.min(num(inv.pphPotong), invTagihan(inv))) : 0;
     const invDiterima = (inv) => invTagihan(inv) - invPphPotong(inv);
+    // ---- Isi invoice dari gambar pesanan (SIPLah / e-Katalog) yang dibaca AI di server (action bacaGambar)
+    // Harga di invoice = DPP (di luar PPN). Potongan PPh diatur agar "diterima di rekening" = nominal bersih di gambar.
+    function tebakKerja(nama) {
+      const s = String(nama || '').toLowerCase();
+      if (!/apar|tabung|pemadam|extinguisher/.test(s)) return {};
+      const m = s.match(/(\d+(?:[.,]\d+)?)\s*(kg|kilo|liter|ltr|lt|l)\b/);
+      const media = /foam|afff|busa/.test(s) ? 'foam' : /powder|dcp|abc|dry ?chem|serbuk/.test(s) ? 'dcp' : '';
+      if (!m || !media) return {};
+      return { kerja: (/isi ulang|refill|pengisian/.test(s) ? 'refill_' : 'pengadaan_') + media, kap: Number(m[1].replace(',', '.')) };
+    }
+    function bacaanKeInvoice(d, form, sedangEdit) {
+      d = d || {};
+      const adaPpn = num(d.ppn) > 0;
+      const bagi = adaPpn && d.hargaTermasukPpn ? 1.11 : 1;
+      const items = (d.items || []).filter(it => it && String(it.nama || '').trim() && num(it.qty) > 0).map(it => {
+        const harga = num(it.hargaSatuan) || num(it.jumlah) / num(it.qty);
+        return { desc: String(it.nama).trim(), qty: num(it.qty), price: Math.round(harga / bagi), ...tebakKerja(it.nama) };
+      });
+      if (num(d.ongkir) > 0) items.push({ desc: 'Ongkos kirim', qty: 1, price: Math.round(num(d.ongkir) / bagi) });
+      const sub = items.reduce((s, it) => s + it.qty * it.price, 0);
+      const nilai = adaPpn ? hitungPPN(sub) : { subtotal: rp(sub), ppn: 0, total: rp(sub) };
+      const net = num(d.diterimaBersih), pph22 = Math.floor(nilai.subtotal * 0.015);
+      let ppnDipungut = adaPpn && !!d.ppnDipungutPembeli, pph = 0;
+      const peringatan = [];
+      if (net > 0) {
+        const sisaA = nilai.total - net, sisaB = nilai.total - nilai.ppn - net;
+        if (adaPpn && !ppnDipungut && sisaB >= 0 && Math.abs(sisaB - pph22) < Math.abs(sisaA - pph22)) ppnDipungut = true;
+        pph = Math.round(ppnDipungut ? sisaB : sisaA);
+        if (pph < 0) { peringatan.push(`Nominal bersih di gambar lebih besar dari tagihan invoice (${formatIDR(-pph)}). Periksa harga & PPN.`); pph = 0; }
+      } else if (num(d.pph) > 0) pph = rp(d.pph);
+      const pphJenis = pph > 0 ? (Math.abs(pph - pph22) <= Math.max(2, pph22 * 0.02) ? 'pph22' : 'lain') : '';
+      const diterima = nilai.total - (ppnDipungut ? nilai.ppn : 0) - pph;
+      if (!items.length) peringatan.push('Tidak ada rincian barang/jasa yang terbaca. Coba gambar yang lebih jelas.');
+      if (num(d.total) > 0 && Math.abs(num(d.total) - nilai.total) > Math.max(5, items.length * 2)) peringatan.push(`Total di gambar ${formatIDR(d.total)}, total invoice ${formatIDR(nilai.total)} — mungkin ada pembulatan atau harga yang salah baca.`);
+      if (net > 0 && Math.abs(net - diterima) > 1) peringatan.push(`Nominal bersih di gambar ${formatIDR(net)} belum sama dengan diterima menurut invoice ${formatIDR(diterima)}.`);
+      if (items.some(it => /apar|tabung/i.test(it.desc) && /powder|dcp|abc|foam|afff/i.test(it.desc) && !it.kerja)) peringatan.push('Pilih "Pemakaian stok" secara manual untuk baris APAR yang jenis/kapasitasnya tidak terbaca.');
+      const form2 = {
+        ...form, items,
+        customer: String(form.customer || '').trim() ? form.customer : (d.pembeli || ''),
+        date: form.date || d.tanggal || '',
+        usePpn: adaPpn, ppnDipungut,
+        bayarKe: (!sedangEdit && !form.rekManual) ? (adaPpn ? 'dki' : 'bca') : form.bayarKe,
+        pphJenis, pphNominal: pph > 0 ? String(pph) : '',
+      };
+      return { form: form2, ringkas: { baris: items.length, nomor: d.nomorPesanan || '', pembeli: d.pembeli || '', totalGambar: num(d.total), netGambar: net, diterima, ppnDipungut, pph, pphJenis, hargaTermasukPpn: bagi > 1, catatan: d.catatan || '', peringatan } };
+    }
     const expAkun = (e) => akunAman(e && e.akunKas);
     const asetAkun = (a) => akunAman(a && a.akunKas);
     const txAkun = (t) => akunAman(t && t.akun);
@@ -1824,6 +1871,8 @@
       const [berkasCache, setBerkasCache] = useState({});   // fileId faktur pajak -> gambar (dimuat saat dicetak)
       const [memuatBerkas, setMemuatBerkas] = useState(false);
       const [fakturProses, setFakturProses] = useState('');
+      const [bacaProses, setBacaProses] = useState('');
+      const [bacaHasil, setBacaHasil] = useState(null);
       const [bastForm, setBastForm] = useState(null);   // null = formulir tertutup; _edit = nomor yang sedang diubah
       const [kwitansi, setKwitansi] = useState([]);
       // Data pembukuan tambahan (kunci baru di file data; data lama tetap kompatibel)
@@ -2392,6 +2441,34 @@
           setFormError('');
         }).catch(err => setFormError((err && err.message) || 'Gagal membaca faktur pajak.')).then(() => setFakturProses(''));
       };
+      // ---- Invoice: isi otomatis dari gambar / PDF pesanan (dibaca AI Gemini di server)
+      const bacaGambarInvoice = async (files) => {
+        const daftar = [...(files || [])].filter(Boolean).slice(0, 3);
+        if (!daftar.length || bacaProses) return;
+        if (!isAPI) { setFormError('Baca gambar membutuhkan server — buka portal dari viopran.com.'); return; }
+        setFormError(''); setBacaProses('Menyiapkan gambar…');
+        try {
+          let gambar = [];
+          for (const f of daftar) gambar = gambar.concat(await berkasKeGambar(f, { lebar: 1800, maksHalaman: 3, kualitas: 0.85, ambilAwal: true }));
+          setBacaProses('AI sedang membaca rincian pesanan… (±10–40 detik)');
+          const r = await callApi({ action: 'bacaGambar', ...apiCredsRef.current, gambar: gambar.slice(0, 4) });
+          if (!r || !r.ok) throw new Error(r && r.error === 'ACTION_TIDAK_DIKENAL' ? 'Server belum diperbarui. Tempel Api.gs terbaru ke Apps Script (Terapkan → Kelola deployment → pensil → Versi baru).' : r && r.error === 'TIDAK_DIIZINKAN' ? 'Akun ini tidak punya akses menu Invoice.' : ((r && r.error) || 'Gagal membaca gambar.'));
+          const h = bacaanKeInvoice(r.data, invoiceForm, !!editingId);
+          setBacaHasil({ ...h.ringkas, sebelum: invoiceForm });
+          setInvoiceForm(h.form);
+        } catch (err) { setFormError((err && err.message) || 'Gagal membaca gambar.'); }
+        setBacaProses('');
+      };
+      const tempelGambarInvoice = async () => {
+        try {
+          if (!navigator.clipboard || !navigator.clipboard.read) throw new Error('izin');
+          const isi = await navigator.clipboard.read(); const fs = [];
+          for (const it of isi) { const t = it.types.find(x => /^image\//.test(x)); if (t) fs.push(new File([await it.getType(t)], 'tempel.png', { type: t })); }
+          if (!fs.length) { setFormError('Clipboard tidak berisi gambar. Salin gambarnya dulu (mis. tangkapan layar), lalu tekan Tempel.'); return; }
+          bacaGambarInvoice(fs);
+        } catch (e) { setFormError('Browser tidak mengizinkan membaca clipboard — klik kotak "Isi otomatis dari gambar" lalu tekan Ctrl+V (Cmd+V di Mac).'); }
+      };
+      const ambilGambarDariEvent = (dt) => [...((dt && dt.files) || [])].filter(f => /^image\//.test(f.type) || /pdf$/i.test(f.type) || /\.pdf$/i.test(f.name));
       // Cetak / unduh paket SPJ lengkap: gambar faktur pajak dari Drive dimuat dulu
       const cetakSpj = async (r, opsi) => {
         const perlu = ((r && r.faktur && r.faktur.halaman) || []).filter(h => h && h.fileId && !berkasCache[h.fileId]);
@@ -2426,7 +2503,7 @@
         setFormError('');
         setEditingId(item.id);
         if (type === 'penawaran') { setPenawaranForm({...emptyPenawaranForm, ...item, items: item.items||[]}); setPenawaranModalOpen(true); }
-        else if (type === 'invoice') { setInvoiceForm({...emptyInvoiceForm, ...item, bayarKe: invRek(item), pphJenis: item.pphJenis || '', pphNominal: item.pphJenis ? String(item.pphPotong || '') : '', items: item.items||[]}); setInvoiceModalOpen(true); }
+        else if (type === 'invoice') { setInvoiceForm({...emptyInvoiceForm, ...item, bayarKe: invRek(item), pphJenis: item.pphJenis || '', pphNominal: item.pphJenis ? String(item.pphPotong || '') : '', items: item.items||[]}); setBacaHasil(null); setInvoiceModalOpen(true); }
         else if (type === 'sj') { setSjForm({...emptySjForm, ...item, items: item.items||[]}); setSJModalOpen(true); }
         else if (type === 'kwitansi') { setKwitansiForm({...emptyKwitansiForm, ...item}); setKwitansiModalOpen(true); }
         else if (type === 'expense') { setExpenseForm({...emptyExpenseForm, ...item, akunKas: akunAman(item.akunKas)}); setExpenseModalOpen(true); }
@@ -2436,7 +2513,7 @@
         setFormError('');
         setEditingId(null);
         if (type === 'penawaran') { setPenawaranForm(emptyPenawaranForm); setPenawaranModalOpen(true); }
-        else if (type === 'invoice') { setInvoiceForm(emptyInvoiceForm); setInvoiceModalOpen(true); }
+        else if (type === 'invoice') { setInvoiceForm(emptyInvoiceForm); setBacaHasil(null); setInvoiceModalOpen(true); }
         else if (type === 'sj') { setSjForm(emptySjForm); setSJModalOpen(true); }
         else if (type === 'kwitansi') { setKwitansiForm(emptyKwitansiForm); setKwitansiModalOpen(true); }
         else if (type === 'expense') { setExpenseForm(emptyExpenseForm); setExpenseModalOpen(true); }
@@ -3937,6 +4014,42 @@
                   <button onClick={() => setInvoiceModalOpen(false)} className="p-2 text-slate-400 hover:text-slate-700 rounded-full"><IconX size={24} /></button>
                 </div>
                 <div className="p-6 overflow-y-auto space-y-6 flex-1 bg-white">
+                  <div tabIndex={0} data-testid="baca-gambar" aria-label="Isi otomatis dari gambar"
+                    onPaste={(e) => { const fs = ambilGambarDariEvent(e.clipboardData); if (fs.length) { e.preventDefault(); bacaGambarInvoice(fs); } }}
+                    onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); bacaGambarInvoice(ambilGambarDariEvent(e.dataTransfer)); }}
+                    className="rounded-2xl border-2 border-dashed border-violet-200 bg-violet-50/40 p-4 outline-none focus:border-violet-400">
+                    <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+                      <div className="flex-1">
+                        <b className="text-sm text-violet-900">Isi otomatis dari gambar <span className="font-medium text-violet-500">(opsional)</span></b>
+                        <p className="text-xs text-slate-600 mt-0.5">Unggah, seret, atau tempel (Ctrl+V) tangkapan layar / PDF pesanan <b>SIPLah / e-Katalog</b>. Rincian barang, harga, jumlah, dan <b>nominal bersih yang diterima</b> dibaca otomatis oleh AI.</p>
+                      </div>
+                      <div className="flex gap-2 shrink-0">
+                        <label className={`px-3 py-2 rounded-xl bg-violet-600 text-white text-sm font-bold flex items-center gap-1.5 ${bacaProses ? 'opacity-50 pointer-events-none' : 'cursor-pointer hover:bg-violet-700'}`}>
+                          <IconUpload size={16} /> Pilih gambar
+                          <input type="file" accept="image/*,application/pdf" multiple className="hidden" aria-label="Pilih gambar pesanan" onChange={(e) => { const fs = [...(e.target.files || [])]; e.target.value = ''; bacaGambarInvoice(fs); }} />
+                        </label>
+                        <button type="button" disabled={!!bacaProses} onClick={tempelGambarInvoice} className="px-3 py-2 rounded-xl border border-violet-300 bg-white text-violet-700 text-sm font-bold disabled:opacity-50">Tempel</button>
+                      </div>
+                    </div>
+                    {bacaProses && <p className="mt-3 text-sm font-semibold text-violet-800 flex items-center gap-2" role="status"><span className="w-3 h-3 rounded-full border-2 border-violet-600 border-t-transparent animate-spin"></span>{bacaProses}</p>}
+                    {bacaHasil && !bacaProses && (
+                      <div className="mt-3 bg-white border border-violet-200 rounded-xl p-3 text-sm space-y-1.5" data-testid="hasil-baca">
+                        <div className="flex justify-between items-start gap-3">
+                          <b className="text-violet-900">Terbaca {bacaHasil.baris} baris barang/jasa{bacaHasil.nomor ? ` · pesanan ${bacaHasil.nomor}` : ''}</b>
+                          <button type="button" onClick={() => { setInvoiceForm(bacaHasil.sebelum); setBacaHasil(null); }} className="text-xs font-bold text-slate-500 underline shrink-0">Urungkan</button>
+                        </div>
+                        <div className="grid sm:grid-cols-3 gap-2 text-xs">
+                          {bacaHasil.totalGambar > 0 && <div className="bg-slate-50 rounded-lg px-2 py-1.5"><span className="block text-slate-500">Total di gambar</span><b className="tabular-nums">{formatIDR(bacaHasil.totalGambar)}</b></div>}
+                          {bacaHasil.netGambar > 0 && <div className="bg-slate-50 rounded-lg px-2 py-1.5"><span className="block text-slate-500">Nominal bersih di gambar</span><b className="tabular-nums">{formatIDR(bacaHasil.netGambar)}</b></div>}
+                          <div className="bg-emerald-50 rounded-lg px-2 py-1.5"><span className="block text-emerald-700">Diterima menurut invoice</span><b className="tabular-nums text-emerald-800">{formatIDR(bacaHasil.diterima)}</b></div>
+                        </div>
+                        <p className="text-xs text-slate-600">{[bacaHasil.hargaTermasukPpn && 'Harga di gambar termasuk PPN → harga invoice diubah ke DPP (÷ 1,11)', bacaHasil.ppnDipungut && 'PPN dipungut pembeli', bacaHasil.pph > 0 && `${PPH_POTONG[bacaHasil.pphJenis].pendek} dipotong ${formatIDR(bacaHasil.pph)}`].filter(Boolean).join(' · ')}</p>
+                        {bacaHasil.catatan && <p className="text-xs text-slate-500">Catatan AI: {bacaHasil.catatan}</p>}
+                        {bacaHasil.peringatan.map((w, i) => <p key={i} className="text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1">{w}</p>)}
+                        <p className="text-[11px] text-slate-400">Hasil baca AI bisa keliru — periksa kembali rincian dan nominal sebelum menyimpan.</p>
+                      </div>
+                    )}
+                  </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div><label className="block text-sm font-bold text-slate-700 mb-1">Tanggal</label><input type="date" value={invoiceForm.date} onChange={(e) => setInvoiceForm({...invoiceForm, date: e.target.value})} className="w-full bg-slate-50 border rounded-xl px-4 py-2 text-sm outline-none" /></div>
                     <div><label className="block text-sm font-bold text-slate-700 mb-1">Nama Pelanggan</label><input type="text" value={invoiceForm.customer} onChange={(e) => setInvoiceForm({...invoiceForm, customer: e.target.value})} className="w-full bg-slate-50 border rounded-xl px-4 py-2 text-sm outline-none" /></div>
