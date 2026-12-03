@@ -152,6 +152,11 @@ function doPost(e) {
       else if (body.action === 'berkasAmbil') out = { ok: true, data: nvpBerkasAmbil_(body.fileId) };
       else { nvpBerkasHapus_(body.fileIds); out = { ok: true }; }
 
+    } else if (body.action === 'bacaGambar') {
+      // Baca rincian pesanan (SIPLah / e-Katalog) dari gambar dengan AI Gemini untuk mengisi form invoice
+      if (user.role !== 'admin' && (user.menus || []).indexOf('invoice') < 0) return nvpJson_({ ok: false, error: 'TIDAK_DIIZINKAN' });
+      out = { ok: true, data: nvpBacaGambar_(body.gambar) };
+
     } else {
       out = { ok: false, error: 'ACTION_TIDAK_DIKENAL' };
     }
@@ -191,6 +196,91 @@ function nvpBerkasAmbil_(fileId) {
 }
 function nvpBerkasHapus_(ids) {
   (ids || []).slice(0, 20).forEach(function (id) { try { nvpBerkasDiFolder_(id).setTrashed(true); } catch (e) {} });
+}
+
+// ---------------------------------------------------------------------
+// Baca gambar pesanan (SIPLah / e-Katalog) dengan AI Google Gemini → rincian untuk invoice.
+// API key disimpan di Properti skrip NVP_GEMINI_KEY (bukan di kode). Opsional: NVP_GEMINI_MODEL.
+// Gambar hanya dikirim ke Gemini untuk dibaca, tidak disimpan di Drive.
+// ---------------------------------------------------------------------
+var NVP_GEMINI_MODELS = ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite', 'gemini-flash-latest', 'gemini-2.5-flash'];
+var NVP_BACA_PROMPT = [
+  'Anda membaca tangkapan layar / foto / PDF dokumen pesanan pengadaan (umumnya SIPLah atau e-Katalog) milik penyedia PT Nuri Vira Pratama,',
+  'untuk dibuatkan invoice. Kembalikan HANYA JSON dengan bentuk persis berikut:',
+  '{"pembeli": "", "tanggal": "YYYY-MM-DD", "nomorPesanan": "", "items": [{"nama": "", "qty": 0, "hargaSatuan": 0, "jumlah": 0}],',
+  ' "ongkir": 0, "subtotal": 0, "ppn": 0, "pph": 0, "potonganLain": 0, "total": 0, "diterimaBersih": 0,',
+  ' "hargaTermasukPpn": false, "ppnDipungutPembeli": false, "catatan": ""}',
+  'Aturan:',
+  '- Semua nominal rupiah ditulis sebagai bilangan bulat tanpa "Rp", titik, atau koma. qty berupa angka.',
+  '- pembeli = nama sekolah / instansi / perusahaan pembeli. tanggal = tanggal pesanan (kosongkan jika tidak ada).',
+  '- items hanya barang/jasa yang dibeli, tulis nama produk selengkap yang tertulis (termasuk ukuran, mis. "APAR Powder 3 kg").',
+  '  Jangan masukkan ongkos kirim, pajak, atau potongan sebagai item.',
+  '- hargaSatuan & jumlah = angka persis seperti tertulis di dokumen.',
+  '- ppn = nilai PPN; pph = nilai PPh yang dipotong (mis. PPh 22 1,5%); potonganLain = potongan lain selain pajak.',
+  '- total = total nilai pesanan / tagihan sebelum potongan pajak.',
+  '- diterimaBersih = nominal bersih yang diterima penyedia setelah potongan pajak (di SIPLah biasanya "Total diterima penyedia",',
+  '  "Dana yang diterima", "Nilai bersih", atau "Total transfer ke penyedia"). Isi 0 jika tidak tertulis.',
+  '- hargaTermasukPpn = true jika harga barang yang tertulis sudah termasuk PPN.',
+  '- ppnDipungutPembeli = true jika PPN dipungut/dipotong oleh pembeli (bendahara) sehingga tidak dibayarkan ke penyedia.',
+  '- Jangan menebak angka yang tidak terbaca; isi 0 atau "". catatan = hal penting lain secara singkat (boleh kosong).'
+].join('\n');
+
+function nvpBacaGambar_(gambar) {
+  var props = PropertiesService.getScriptProperties();
+  var key = props.getProperty('NVP_GEMINI_KEY');
+  if (!key) throw new Error('Kunci AI Gemini belum diatur. Di Apps Script buka Setelan project (ikon roda gigi) → Properti skrip → tambahkan NVP_GEMINI_KEY berisi API key dari aistudio.google.com.');
+  var parts = [{ text: NVP_BACA_PROMPT }];
+  (gambar || []).slice(0, 4).forEach(function (g) {
+    var m = /^data:(image\/(?:jpeg|png|webp));base64,(.+)$/.exec(String(g || ''));
+    if (m && m[2].length < 8000000) parts.push({ inlineData: { mimeType: m[1], data: m[2] } });
+  });
+  if (parts.length < 2) throw new Error('Gambar tidak valid. Gunakan JPG, PNG, atau PDF.');
+  var pilihan = props.getProperty('NVP_GEMINI_MODEL');
+  var models = pilihan ? [pilihan].concat(NVP_GEMINI_MODELS.filter(function (m) { return m !== pilihan; })) : NVP_GEMINI_MODELS;
+  var payload = JSON.stringify({ contents: [{ role: 'user', parts: parts }], generationConfig: { responseMimeType: 'application/json', temperature: 0 } });
+  var gagal = [];
+  for (var i = 0; i < models.length; i++) {
+    var res = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(models[i]) + ':generateContent',
+      { method: 'post', contentType: 'application/json', headers: { 'x-goog-api-key': key }, payload: payload, muteHttpExceptions: true });
+    var code = res.getResponseCode(), teks = res.getContentText() || '';
+    if (code === 429) throw new Error('Kuota AI Gemini sedang habis. Coba lagi beberapa menit lagi.');
+    if ((code === 400 || code === 401 || code === 403) && /API[ _]?key/i.test(teks)) throw new Error('API key Gemini ditolak (salah atau belum aktif). Periksa NVP_GEMINI_KEY di Properti skrip.');
+    if (code !== 200) { gagal.push(models[i] + ' (' + code + ')'); continue; }   // model tidak tersedia → coba model berikutnya
+    var j = JSON.parse(teks);
+    var cand = (j.candidates || [])[0];
+    var isi = ((cand && cand.content && cand.content.parts) || []).filter(function (p) { return p && p.text && !p.thought; }).map(function (p) { return p.text; }).join('');
+    if (!isi) throw new Error('AI tidak bisa membaca gambar ini. Coba gambar yang lebih jelas / tidak terpotong.');
+    return nvpRapikanBacaan_(nvpParseJson_(isi));
+  }
+  throw new Error('Model AI Gemini tidak tersedia: ' + gagal.join(', ') + '. Isi Properti skrip NVP_GEMINI_MODEL dengan nama model yang aktif.');
+}
+function nvpParseJson_(teks) {
+  var s = String(teks || '').replace(/```(?:json)?/gi, '');
+  var a = s.indexOf('{'), b = s.lastIndexOf('}');
+  if (a < 0 || b <= a) throw new Error('Jawaban AI tidak bisa dibaca. Coba lagi.');
+  return JSON.parse(s.slice(a, b + 1));
+}
+function nvpAngka_(v) {
+  if (typeof v === 'number') return isFinite(v) ? v : 0;
+  var s = String(v == null ? '' : v).replace(/[^\d,.\-]/g, '');
+  if (/,\d{1,2}$/.test(s)) s = s.replace(/\./g, '').replace(',', '.');      // 1.234,50
+  else s = s.replace(/[.,](?=\d{3}(?:\D|$))/g, '');                         // 1.234.567 atau 1,234,567
+  var n = parseFloat(s);
+  return isFinite(n) ? n : 0;
+}
+function nvpRapikanBacaan_(d) {
+  d = d || {};
+  var str = function (v, n) { return String(v == null ? '' : v).trim().slice(0, n); };
+  var items = (Array.isArray(d.items) ? d.items : []).slice(0, 60).map(function (it) {
+    it = it || {};
+    return { nama: str(it.nama, 200), qty: nvpAngka_(it.qty), hargaSatuan: nvpAngka_(it.hargaSatuan), jumlah: nvpAngka_(it.jumlah) };
+  }).filter(function (it) { return it.nama; });
+  return {
+    pembeli: str(d.pembeli, 150), tanggal: /^\d{4}-\d{2}-\d{2}$/.test(String(d.tanggal || '')) ? String(d.tanggal) : '', nomorPesanan: str(d.nomorPesanan, 80),
+    items: items, ongkir: nvpAngka_(d.ongkir), subtotal: nvpAngka_(d.subtotal), ppn: nvpAngka_(d.ppn), pph: nvpAngka_(d.pph),
+    potonganLain: nvpAngka_(d.potonganLain), total: nvpAngka_(d.total), diterimaBersih: nvpAngka_(d.diterimaBersih),
+    hargaTermasukPpn: d.hargaTermasukPpn === true, ppnDipungutPembeli: d.ppnDipungutPembeli === true, catatan: str(d.catatan, 300)
+  };
 }
 
 // ---------------------------------------------------------------------
