@@ -106,19 +106,30 @@ function doPost(e) {
 
     if (body.action === 'load') {
       var raw = loadDataFromDrive_() || null;
-      out = { ok: true, user: user, data: user.role === 'admin' ? raw : nvpFilterRead_(raw, access.read) };
+      out = { ok: true, user: user, data: user.role === 'admin' ? raw : nvpFilterRead_(raw, access.read), ver: nvpVersi_(raw) };
 
     } else if (body.action === 'save') {
       if (!body.data || typeof body.data !== 'object') return nvpJson_({ ok: false, error: 'DATA_TIDAK_VALID' });
-      nvpWithLock_(function () {
-        var data = body.data;
+      out = nvpWithLock_(function () {
         var current = loadDataFromDrive_();
-        if (user.role !== 'admin') data = nvpMergeWrite_(data, current, access.write);
+        var ver = nvpVersi_(current);
+        // Cegah data tertimpa tab / perangkat lain yang datanya sudah usang:
+        // portal mengirim versi data yang terakhir dimuatnya (base). Bila berbeda, kirim data terbaru untuk digabung.
+        if (current && !body.base) return { ok: false, error: 'PORTAL_LAMA' };
+        if (current && body.base !== ver) return { ok: false, error: 'KONFLIK', ver: ver, data: user.role === 'admin' ? current : nvpFilterRead_(current, access.read) };
+        // Hanya kunci yang dikirim & boleh diubah yang diganti; kunci lain tetap (tidak terhapus bila tidak dikirim)
+        var data = nvpMergeWrite_(body.data, current, access.write);
         data = opsJagaPengeluaran_(data, current); // pengeluaran dari aplikasi tidak ikut terhapus/terubah
         nvpDailyBackup_();
-        saveDataToDrive_(JSON.stringify(data));
+        var json = JSON.stringify(data);
+        saveDataToDrive_(json);
+        return { ok: true, savedAt: new Date().toISOString(), ver: nvpVersi_(json) };
       });
-      out = { ok: true, savedAt: new Date().toISOString() };
+
+    } else if (body.action === 'cadanganDaftar' || body.action === 'cadanganAmbil') {
+      // Cadangan harian otomatis di folder Drive "NVP Backup" — hanya admin
+      if (user.role !== 'admin') return nvpJson_({ ok: false, error: 'TIDAK_DIIZINKAN' });
+      out = body.action === 'cadanganDaftar' ? { ok: true, daftar: nvpCadanganDaftar_() } : { ok: true, data: nvpCadanganAmbil_(body.fileId) };
 
     } else if (body.action === 'changePassword') {
       nvpCheckPassword_(body.newPassword);
@@ -418,6 +429,37 @@ function nvpWithLock_(fn) {
 function nvpHash_(text) {
   var bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, 'nvp:' + text, Utilities.Charset.UTF_8);
   return bytes.map(function (b) { return ('0' + (b & 0xff).toString(16)).slice(-2); }).join('');
+}
+
+/** Versi data = MD5 isi file data (berubah setiap kali file diubah oleh siapa pun). */
+function nvpVersi_(raw) {
+  if (!raw) return '';
+  return Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, raw, Utilities.Charset.UTF_8)
+    .map(function (b) { return ('0' + (b & 0xff).toString(16)).slice(-2); }).join('');
+}
+
+/** Daftar cadangan harian (terbaru dulu) beserta jumlah data per menu. */
+function nvpCadanganDaftar_() {
+  var it = DriveApp.getFoldersByName(NVP_BACKUP_FOLDER);
+  if (!it.hasNext()) return [];
+  var files = [], fi = it.next().getFiles();
+  while (fi.hasNext()) { var f = fi.next(); if (!f.isTrashed() && /^nvp-backup-.*\.json$/.test(f.getName())) files.push(f); }
+  files.sort(function (a, b) { return a.getName() < b.getName() ? 1 : a.getName() > b.getName() ? -1 : 0; });
+  return files.slice(0, 20).map(function (f) {
+    var jumlah = {};
+    try {
+      var d = JSON.parse(f.getBlob().getDataAsString());
+      ['penawaran', 'invoices', 'expenses', 'suratJalan', 'kwitansi', 'bast', 'spj', 'kopSurat'].forEach(function (k) { jumlah[k] = Array.isArray(d[k]) ? d[k].length : 0; });
+    } catch (e) { jumlah = null; }
+    return { id: f.getId(), nama: f.getName(), ukuran: f.getSize(), jumlah: jumlah };
+  });
+}
+function nvpCadanganAmbil_(fileId) {
+  var f = DriveApp.getFileById(String(fileId || ''));
+  var it = DriveApp.getFoldersByName(NVP_BACKUP_FOLDER), ok = false;
+  if (it.hasNext()) { var id = it.next().getId(), p = f.getParents(); while (p.hasNext()) if (p.next().getId() === id) ok = true; }
+  if (!ok) throw new Error('File cadangan tidak ditemukan.');
+  return f.getBlob().getDataAsString();
 }
 
 function nvpDailyBackup_() {
