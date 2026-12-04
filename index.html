@@ -1844,6 +1844,11 @@
       const isAPI = !isGAS && !!API_URL;
       const apiCredsRef = useRef(null);
       const lastSavedRef = useRef(null);
+      // Versi data di server (dari 'load' / 'save') & isi data pada versi itu — untuk mencegah tab/perangkat lama menimpa data terbaru
+      const verRef = useRef(undefined);
+      const baseDataRef = useRef(null);
+      const antrianSimpanRef = useRef(Promise.resolve());
+      const [cadangan, setCadangan] = useState(null);   // { status, daftar, pesan } — pulihkan SPJ dari cadangan Drive
       const [syncError, setSyncError] = useState('');
       const [isLoggingIn, setIsLoggingIn] = useState(false);
       const restoreInputRef = useRef(null);
@@ -2019,17 +2024,44 @@
         }
       };
 
+      // Gabungkan perubahan lokal dengan data terbaru di server: menu yang diubah di tab ini memakai versi tab ini,
+      // menu lain memakai versi server (mis. diubah dari perangkat lain atau dari aplikasi HP).
+      const gabungDenganServer = (lokal, dasar, server) => {
+        const hasil = {};
+        Object.keys(lokal).forEach(k => {
+          const berubah = !dasar || JSON.stringify(lokal[k]) !== JSON.stringify(dasar[k]);
+          hasil[k] = berubah || server[k] === undefined ? lokal[k] : server[k];
+        });
+        return hasil;
+      };
       const saveToServer = (dataObj) => {
-        const json = JSON.stringify(dataObj);
         setIsSyncing(true);
-        return callApi({ action: 'save', ...apiCredsRef.current, data: dataObj })
-          .then(r => {
+        const kerja = antrianSimpanRef.current.catch(() => {}).then(async () => {
+          let kirim = dataObj;
+          for (let coba = 0; coba < 3; coba++) {
+            const r = await callApi({ action: 'save', ...apiCredsRef.current, data: kirim, base: verRef.current });
             if (r && r.error === 'AUTH') { authFailedRef.current = true; throw new Error('akun/password sudah diubah — keluar lalu masuk lagi'); }
+            if (r && r.error === 'KONFLIK') {
+              // Data di server sudah berubah sejak dimuat di tab ini → gabungkan, tampilkan, lalu simpan ulang
+              const server = normalizeDb(typeof r.data === 'string' ? JSON.parse(r.data || '{}') : (r.data || {}));
+              kirim = gabungDenganServer(kirim, baseDataRef.current, server);
+              verRef.current = r.ver; baseDataRef.current = server;
+              lastSavedRef.current = JSON.stringify(kirim);
+              applyLoadedData(kirim);
+              continue;
+            }
+            if (r && r.error === 'PORTAL_LAMA') throw new Error('versi data tidak dikenali — muat ulang halaman');
             if (!r || !r.ok) throw new Error((r && r.error) || 'respon tidak valid');
-            lastSavedRef.current = json;
+            if (r.ver) verRef.current = r.ver;
+            baseDataRef.current = kirim;
+            lastSavedRef.current = JSON.stringify(kirim);
             setSyncError('');
             return true;
-          })
+          }
+          throw new Error('data sedang diubah dari perangkat lain — coba lagi');
+        });
+        antrianSimpanRef.current = kerja;
+        return kerja
           .catch(err => {
             setSyncError('Gagal menyimpan ke server (' + err.message + '). Perubahan terakhir belum tersimpan.');
             return false;
@@ -2256,6 +2288,8 @@
             catch (e) { setLoginError('Data di Google Drive tidak dapat dibaca. Hubungi admin.'); return; }
           }
           lastSavedRef.current = JSON.stringify(normalizeDb(data));
+          baseDataRef.current = normalizeDb(data);
+          verRef.current = r.ver;   // undefined bila server Apps Script belum diperbarui
           applyLoadedData(data);
           apiCredsRef.current = creds;
           saveAllowedRef.current = true;
@@ -2704,6 +2738,33 @@
           }
         };
         reader.readAsText(file);
+      };
+
+      // ---- Pulihkan SPJ dari cadangan harian di Google Drive (folder "NVP Backup")
+      const bukaCadanganSpj = async () => {
+        setCadangan({ status: 'muat', daftar: [], pesan: '' });
+        try {
+          const r = await callApi({ action: 'cadanganDaftar', ...apiCredsRef.current });
+          if (!r || !r.ok) throw new Error(r && r.error === 'ACTION_TIDAK_DIKENAL' ? 'Server belum diperbarui. Tempel Api.gs terbaru ke Apps Script (Terapkan → Kelola deployment → pensil → Versi baru).' : ((r && r.error) || 'Gagal membaca daftar cadangan.'));
+          setCadangan({ status: 'siap', daftar: r.daftar || [], pesan: '' });
+        } catch (e) { setCadangan({ status: 'gagal', daftar: [], pesan: e.message }); }
+      };
+      const pulihkanSpjDari = async (berkas) => {
+        setCadangan(c => ({ ...c, status: 'pulih', pesan: '' }));
+        try {
+          const r = await callApi({ action: 'cadanganAmbil', ...apiCredsRef.current, fileId: berkas.id });
+          if (!r || !r.ok) throw new Error((r && r.error) || 'Gagal mengambil cadangan.');
+          const d = JSON.parse(r.data || '{}');
+          const ada = new Set((spj || []).map(x => x && x.id));
+          const baru = (Array.isArray(d.spj) ? d.spj : []).filter(x => x && x.id && !ada.has(x.id));
+          const perluKop = new Set(baru.map(x => x.kopId).filter(Boolean));
+          const adaKop = new Set((kopSurat || []).map(k => k && k.id));
+          const kopBaru = (Array.isArray(d.kopSurat) ? d.kopSurat : []).filter(k => k && perluKop.has(k.id) && !adaKop.has(k.id));
+          if (!baru.length) { setCadangan(c => ({ ...c, status: 'siap', pesan: 'Tidak ada SPJ baru di cadangan ini (semua sudah ada).' })); return; }
+          setSpj([...(spj || []), ...baru]);
+          if (kopBaru.length) setKopSurat([...(kopSurat || []), ...kopBaru]);
+          setCadangan({ status: 'selesai', daftar: [], pesan: `${baru.length} SPJ dipulihkan dari ${berkas.nama}${kopBaru.length ? ` (beserta ${kopBaru.length} kop surat)` : ''}.` });
+        } catch (e) { setCadangan(c => ({ ...c, status: 'siap', pesan: e.message })); }
       };
 
       const applyRestore = () => {
@@ -4700,6 +4761,7 @@
                 <p className="text-sm text-slate-500 mt-1 max-w-2xl">Satu SPJ dibuat dari satu penawaran dan berisi 6 surat berurutan: Permintaan Penawaran → Negosiasi → SPK → Pemesanan → Pemeriksaan → BAST. Kop yang diunggah otomatis dipakai semua surat.</p>
               </div>
               <div className="flex gap-2 p-2 bg-white border border-slate-200 rounded-2xl shadow-sm">
+                {isAdmin && isAPI && <button onClick={bukaCadanganSpj} className="text-slate-600 hover:bg-slate-100 font-bold px-4 py-2 rounded-xl text-sm flex items-center gap-2"><IconRefresh size={16} /> Pulihkan dari cadangan</button>}
                 <button onClick={() => bukaSpj(null)} className="bg-sky-600 hover:bg-sky-700 text-white px-5 py-2.5 rounded-xl text-sm font-bold flex items-center gap-2"><IconPlus size={18} /> Buat SPJ</button>
                 {memuatBerkas && <div className="fixed inset-0 bg-slate-900/60 z-[60] flex items-center justify-center"><div className="bg-white rounded-2xl px-6 py-4 font-bold text-slate-700 shadow-xl">Memuat faktur pajak…</div></div>}
               </div>
@@ -5944,6 +6006,31 @@
             </div>
           )}
 
+          {cadangan && (
+            <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4 z-50" role="dialog" aria-label="Pulihkan SPJ dari cadangan">
+              <div className="bg-white rounded-3xl shadow-2xl w-full max-w-2xl max-h-[85vh] overflow-hidden flex flex-col border border-slate-100">
+                <div className="flex justify-between items-center p-5 border-b border-slate-100 bg-slate-50/50">
+                  <div><h3 className="text-lg font-black text-slate-800">Pulihkan SPJ dari cadangan</h3>
+                    <p className="text-xs text-slate-500">Cadangan harian otomatis di Google Drive (folder <b>NVP Backup</b>). Hanya SPJ yang belum ada yang ditambahkan — data lain tidak berubah.</p></div>
+                  <button onClick={() => setCadangan(null)} className="p-2 text-slate-400 hover:text-slate-700 rounded-full"><IconX size={22} /></button>
+                </div>
+                <div className="p-5 overflow-y-auto flex-1 space-y-2" data-testid="daftar-cadangan">
+                  {cadangan.status === 'muat' && <p className="text-sm text-slate-500">Membaca daftar cadangan…</p>}
+                  {cadangan.status === 'pulih' && <p className="text-sm text-slate-500">Memulihkan…</p>}
+                  {cadangan.pesan && <p className={`text-sm font-semibold rounded-xl px-3 py-2 ${cadangan.status === 'selesai' ? 'bg-emerald-50 text-emerald-800 border border-emerald-200' : 'bg-amber-50 text-amber-800 border border-amber-200'}`}>{cadangan.pesan}</p>}
+                  {cadangan.status === 'siap' && !cadangan.daftar.length && <p className="text-sm text-slate-500">Belum ada file cadangan di Drive.</p>}
+                  {cadangan.status === 'siap' && cadangan.daftar.map(b => (
+                    <div key={b.id} className="flex items-center justify-between gap-3 border border-slate-200 rounded-xl px-3 py-2">
+                      <div className="min-w-0"><b className="text-sm text-slate-800 block">{b.nama.replace(/^nvp-backup-|\.json$/g, '')}</b>
+                        <span className="text-xs text-slate-500">{b.jumlah ? `${b.jumlah.spj} SPJ · ${b.jumlah.invoices} invoice · ${b.jumlah.penawaran} penawaran` : 'tidak terbaca'}</span></div>
+                      <button disabled={!b.jumlah || !b.jumlah.spj} onClick={() => pulihkanSpjDari(b)} className="px-3 py-1.5 rounded-lg bg-sky-600 text-white text-xs font-bold disabled:opacity-40 shrink-0">Pulihkan SPJ</button>
+                    </div>
+                  ))}
+                </div>
+                <div className="p-4 border-t bg-slate-50 flex justify-end"><button onClick={() => setCadangan(null)} className="px-4 py-2 font-bold text-slate-600 rounded-xl">Tutup</button></div>
+              </div>
+            </div>
+          )}
           <input ref={restoreInputRef} type="file" accept="application/json,.json" className="hidden" onChange={handleRestoreFile} />
           {restorePreview && (
             <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-[60]">
