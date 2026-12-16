@@ -39,18 +39,19 @@
  */
 
 var NVP_TIMEZONE = 'Asia/Jakarta';
-var NVP_ROLES = ['admin', 'staff', 'teknisi', 'operation', 'manager', 'direktur'];   // 'manager' tampil sebagai Administration
+var NVP_ROLES = ['admin', 'staff', 'marketing', 'teknisi', 'operation', 'manager', 'direktur'];   // 'manager' tampil sebagai Administration
+// marketing: hanya membuat penawaran miliknya sendiri, harga barang wajib dari Daftar Harga Paten (dibuat admin)
 var NVP_ROLES_APLIKASI = ['teknisi', 'operation', 'manager', 'direktur'];
 var NVP_BACKUP_FOLDER = 'NVP Backup';
 
 // ---- Daftar menu & data yang dipakai tiap menu (harus sama dengan index.html)
 var NVP_MENUS = ['kalender', 'penawaran', 'invoice', 'suratjalan', 'kwitansi', 'bast', 'spj', 'pengeluaran', 'stok', 'labarugi', 'neraca', 'pajak', 'bukubesar', 'datakeu'];
 var NVP_STAFF_DEFAULT = ['kalender', 'penawaran', 'invoice', 'suratjalan', 'kwitansi', 'pengeluaran'];
-var NVP_DATA_KEYS = ['penawaran', 'invoices', 'expenses', 'suratJalan', 'kwitansi', 'bast', 'spj', 'kopSurat', 'assets', 'cashTx', 'ledger', 'stok'];
+var NVP_DATA_KEYS = ['penawaran', 'invoices', 'expenses', 'suratJalan', 'kwitansi', 'bast', 'spj', 'kopSurat', 'assets', 'cashTx', 'ledger', 'stok', 'hargaPaten'];
 var NVP_LAPORAN_READ = ['invoices', 'expenses', 'assets', 'cashTx', 'ledger', 'stok'];
 var NVP_MENU_DATA = {
   kalender:    { read: ['invoices'],                           write: [] },
-  penawaran:   { read: ['penawaran'],                          write: ['penawaran'] },
+  penawaran:   { read: ['penawaran', 'hargaPaten'],            write: ['penawaran'] },   // hargaPaten hanya diubah admin
   invoice:     { read: ['invoices', 'suratJalan', 'kwitansi', 'stok'], write: ['invoices', 'suratJalan', 'kwitansi'] }, // SJ & kwitansi otomatis
   suratjalan:  { read: ['suratJalan'],                         write: ['suratJalan'] },
   kwitansi:    { read: ['kwitansi'],                           write: ['kwitansi'] },
@@ -106,7 +107,7 @@ function doPost(e) {
 
     if (body.action === 'load') {
       var raw = loadDataFromDrive_() || null;
-      out = { ok: true, user: user, data: user.role === 'admin' ? raw : nvpFilterRead_(raw, access.read), ver: nvpVersi_(raw) };
+      out = { ok: true, user: user, data: nvpTampilan_(raw, user, access), ver: nvpVersi_(raw) };
 
     } else if (body.action === 'save') {
       if (!body.data || typeof body.data !== 'object') return nvpJson_({ ok: false, error: 'DATA_TIDAK_VALID' });
@@ -116,14 +117,18 @@ function doPost(e) {
         // Cegah data tertimpa tab / perangkat lain yang datanya sudah usang:
         // portal mengirim versi data yang terakhir dimuatnya (base). Bila berbeda, kirim data terbaru untuk digabung.
         if (current && !body.base) return { ok: false, error: 'PORTAL_LAMA' };
-        if (current && body.base !== ver) return { ok: false, error: 'KONFLIK', ver: ver, data: user.role === 'admin' ? current : nvpFilterRead_(current, access.read) };
+        if (current && body.base !== ver) return { ok: false, error: 'KONFLIK', ver: ver, data: nvpTampilan_(current, user, access) };
         // Hanya kunci yang dikirim & boleh diubah yang diganti; kunci lain tetap (tidak terhapus bila tidak dikirim)
-        var data = nvpMergeWrite_(body.data, current, access.write);
+        var data = user.role === 'marketing'
+          ? nvpSimpanMarketing_(body.data, current, user.username)
+          : nvpMergeWrite_(body.data, current, access.write);
         data = opsJagaPengeluaran_(data, current); // pengeluaran dari aplikasi tidak ikut terhapus/terubah
         nvpDailyBackup_();
         var json = JSON.stringify(data);
         saveDataToDrive_(json);
-        return { ok: true, savedAt: new Date().toISOString(), ver: nvpVersi_(json) };
+        var hasil = { ok: true, savedAt: new Date().toISOString(), ver: nvpVersi_(json) };
+        if (user.role === 'marketing') hasil.data = nvpTampilan_(json, user, access); // nomor & harga ditetapkan server
+        return hasil;
       });
 
     } else if (body.action === 'cadanganDaftar' || body.action === 'cadanganAmbil') {
@@ -315,6 +320,7 @@ function nvpFindUser_(list, username) {
 function nvpRole_(u) { return u.role || (u.username === 'admin' ? 'admin' : 'staff'); }
 function nvpMenus_(u) {
   if (nvpRole_(u) === 'admin') return NVP_MENUS.slice();
+  if (nvpRole_(u) === 'marketing') return ['penawaran'];
   if (nvpRole_(u) !== 'staff') return [];
   var m = Array.isArray(u.menus) ? u.menus : NVP_STAFF_DEFAULT;
   return NVP_MENUS.filter(function (k) { return m.indexOf(k) >= 0; });
@@ -389,6 +395,7 @@ function nvpAuth_(username, password) {
 // ---------------------------------------------------------------------
 function nvpAccess_(user) {
   if (user.role === 'admin') return { read: NVP_DATA_KEYS.slice(), write: NVP_DATA_KEYS.slice() };
+  if (user.role === 'marketing') return { read: ['penawaran', 'hargaPaten'], write: ['penawaran'] };
   var read = {}, write = {};
   user.menus.forEach(function (m) {
     var d = NVP_MENU_DATA[m]; if (!d) return;
@@ -405,6 +412,115 @@ function nvpFilterRead_(raw, readKeys) {
   try { d = JSON.parse(raw); } catch (e) { return raw; }
   NVP_DATA_KEYS.forEach(function (k) { if (readKeys.indexOf(k) < 0) delete d[k]; });
   return JSON.stringify(d);
+}
+
+/** Data yang dikirim ke browser: admin semua; marketing hanya penawaran buatannya + daftar harga paten. */
+function nvpTampilan_(raw, user, access) {
+  if (!raw || user.role === 'admin') return raw;
+  if (user.role !== 'marketing') return nvpFilterRead_(raw, access.read);
+  var d;
+  try { d = JSON.parse(raw); } catch (e) { return raw; }
+  return JSON.stringify({
+    penawaran: (Array.isArray(d.penawaran) ? d.penawaran : []).filter(function (p) { return p && p.dibuatOleh === user.username; }),
+    hargaPaten: Array.isArray(d.hargaPaten) ? d.hargaPaten : []
+  });
+}
+
+// ---------------------------------------------------------------------
+// Penawaran akun marketing — harga & nomor ditetapkan server
+// ---------------------------------------------------------------------
+var NVP_TINGKAT_HARGA = ['rendah', 'menengah', 'tinggi'];
+var NVP_DOC_ID_RE = /^(\d{4})\/([A-Z]+(?:-[A-Z]+)?)\/NVP\/APK-SERT\/(\d{4})$/;
+
+function nvpTeks_(v, maks) { return String(v == null ? '' : v).slice(0, maks || 200); }
+function nvpTanggal_(v) { var s = String(v || ''); return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : ''; }
+
+/** Hitung nilai penawaran persis seperti hitungPPN di portal. */
+function nvpNilaiPenawaran_(items, usePpn) {
+  var sub = 0;
+  items.forEach(function (it) { sub += it.qty * it.price; });
+  var dpp = Math.round(sub);
+  if (!usePpn) return { subtotal: dpp, dppNilaiLain: 0, ppn: 0, total: dpp };
+  var dppNilaiLain = Math.round(dpp * 11 / 12);
+  var ppn = Math.round(dppNilaiLain * 0.12);
+  return { subtotal: dpp, dppNilaiLain: dppNilaiLain, ppn: ppn, total: dpp + ppn };
+}
+
+function nvpSimpanMarketing_(incoming, currentRaw, me) {
+  var cur = {};
+  try { cur = currentRaw ? JSON.parse(currentRaw) : {}; } catch (e) { throw new Error('Data di Drive tidak dapat dibaca; penyimpanan dibatalkan.'); }
+  var semua = Array.isArray(cur.penawaran) ? cur.penawaran : [];
+  var paten = {};
+  (Array.isArray(cur.hargaPaten) ? cur.hargaPaten : []).forEach(function (h) { if (h && h.id) paten[h.id] = h; });
+  var milikLama = {};
+  semua.forEach(function (p) { if (p && p.dibuatOleh === me) milikLama[p.id] = p; });
+  var hasil = semua.filter(function (p) { return !(p && p.dibuatOleh === me); });   // penawaran akun lain tetap
+  var masuk = Array.isArray(incoming && incoming.penawaran) ? incoming.penawaran : [];
+  var dipakai = {};
+  hasil.forEach(function (p) { if (p && p.id) dipakai[p.id] = true; });
+
+  masuk.forEach(function (p) {
+    if (!p || typeof p !== 'object') return;
+    var tanggal = nvpTanggal_(p.date);
+    if (!tanggal) throw new Error('Tanggal penawaran wajib diisi.');
+    var customer = nvpTeks_(p.customer, 150).trim();
+    if (!customer) throw new Error('Nama pelanggan wajib diisi.');
+    var usePpn = p.usePpn !== false;
+    // Barang yang sudah ada di penawaran lama (barang & kategori sama) memakai harga saat penawaran itu dibuat,
+    // agar penawaran yang sudah diterbitkan tidak berubah ketika admin memperbarui daftar harga.
+    var lama = (milikLama[p.id] && Array.isArray(milikLama[p.id].items)) ? milikLama[p.id].items.slice() : [];
+    var items = (Array.isArray(p.items) ? p.items : []).map(function (it) {
+      var tingkat = it && it.tingkat;
+      var qty = Number(it && it.qty);
+      if (!(qty > 0) || qty > 1000000) throw new Error('Qty harus lebih dari 0.');
+      for (var j = 0; j < lama.length; j++) {
+        var o = lama[j];
+        var sama = o && it && (it.patenId
+          ? (o.patenId === it.patenId && o.tingkat === tingkat)
+          : (!o.patenId && String(o.desc) === String(it.desc) && Number(o.price) === Number(it.price)));   // baris yang ditambahkan admin
+        if (sama) {
+          lama.splice(j, 1);
+          var tetap = { desc: o.desc, qty: qty, price: o.price };
+          if (o.patenId) { tetap.patenId = o.patenId; tetap.tingkat = o.tingkat; }
+          return tetap;
+        }
+      }
+      var h = it && paten[it.patenId];
+      if (!h || NVP_TINGKAT_HARGA.indexOf(tingkat) < 0) throw new Error('Setiap barang harus dipilih dari daftar harga paten.');
+      var harga = Math.round(Number(h[tingkat]) || 0);
+      if (!(harga > 0)) throw new Error('Harga "' + h.nama + '" untuk kategori ini belum diisi admin.');
+      return { desc: nvpTeks_(h.nama, 200), qty: qty, price: harga, patenId: h.id, tingkat: tingkat };
+    });
+    if (!items.length) throw new Error('Tambahkan minimal satu barang.');
+    var rec = {
+      date: tanggal, validUntil: nvpTanggal_(p.validUntil), customer: customer, usePpn: usePpn, items: items,
+      signerName: nvpTeks_(p.signerName, 80), signerRole: nvpTeks_(p.signerRole, 80), notes: nvpTeks_(p.notes, 2000),
+      dibuatOleh: me
+    };
+    var nilai = nvpNilaiPenawaran_(items, usePpn);
+    Object.keys(nilai).forEach(function (k) { rec[k] = nilai[k]; });
+    // Nomor: tetap bila milik sendiri & awalan/tahun sama; selain itu nomor berikutnya
+    var awalan = 'PNW-' + (usePpn ? 'PPN' : 'NON'), tahun = tanggal.slice(0, 4);
+    var m = NVP_DOC_ID_RE.exec(String(p.id || ''));
+    if (milikLama[p.id] && m && m[2] === awalan && m[3] === tahun && !dipakai[p.id]) {
+      rec.id = p.id;
+    } else {
+      var maks = 0;
+      semua.concat(hasil).forEach(function (d) {
+        var x = NVP_DOC_ID_RE.exec(String((d && d.id) || ''));
+        if (x && x[2] === awalan && x[3] === tahun) maks = Math.max(maks, Number(x[1]));
+      });
+      rec.id = ('000' + (maks + 1)).slice(-4) + '/' + awalan + '/NVP/APK-SERT/' + tahun;
+    }
+    dipakai[rec.id] = true;
+    hasil.push(rec);
+  });
+  // urutkan terbaru dulu (sama seperti portal)
+  hasil.sort(function (a, b) { return String((b && b.date) || '').localeCompare(String((a && a.date) || '')); });
+  var out = {};
+  Object.keys(cur).forEach(function (k) { out[k] = cur[k]; });
+  out.penawaran = hasil;
+  return out;
 }
 
 /** Terima perubahan hanya pada data yang boleh diubah; sisanya tetap dari Drive. */
