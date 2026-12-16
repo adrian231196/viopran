@@ -23,7 +23,7 @@
   `apps-script/OpsApi.gs` (semua action `ops…` untuk aplikasi HP: tugas, laporan kerja, pengajuan gaji/pembayaran, kas keluar, notifikasi push & WhatsApp).
 
 ## Data portal (file Drive `NVP_Finance_Data.json`)
-- Kunci: `penawaran, invoices, expenses, suratJalan, kwitansi, bast, spj, kopSurat, assets, cashTx, ledger, stok`.
+- Kunci: `penawaran, invoices, expenses, suratJalan, kwitansi, bast, spj, kopSurat, assets, cashTx, ledger, stok, hargaPaten`.
 - Menambah jenis data/menu baru harus diselaraskan di tiga tempat:
   1. `index.html`: `MENU_DEF`, state React, `applyLoadedData`, `normalizeDb`, `dataToSave`, backup/pulihkan.
   2. `apps-script/Api.gs`: `NVP_MENUS`, `NVP_DATA_KEYS`, `NVP_MENU_DATA` (hak baca/tulis per menu untuk akun staff).
@@ -34,6 +34,8 @@
 - SPJ (`spj`) dibuat dari penawaran (`penawaranId`): 6 surat berurutan (permintaan penawaran, negosiasi, SPK, pemesanan + lampiran, pemeriksaan, BAST). Kop unggahan disimpan di `kopSurat` (gambar JPEG terkompres) dan dirujuk lewat `kopId`; kop yang tidak dipakai SPJ mana pun dibuang otomatis saat simpan/hapus. Cetak/PDF memakai kertas F4 (215×330 mm) kecuali dipilih A4.
 - Paket SPJ (unduh dari menu SPJ) berurutan: permintaan penawaran, penawaran (`penawaranId`), negosiasi, SPK, pemesanan+lampiran, pemeriksaan, BAST SPJ, invoice (`invoiceId`), kwitansi & surat jalan (ikut `invoiceId`), faktur pajak, BAST menu (`bastId`, kosong = ikut invoice). Faktur pajak diunggah sebagai gambar per halaman ke folder Drive "NVP Berkas Portal" (action `berkasSimpan/berkasAmbil/berkasHapus` di Api.gs); data SPJ hanya menyimpan `fileId`.
 - Form invoice bisa diisi dari gambar/PDF pesanan SIPLah / e-Katalog: action `bacaGambar` (Api.gs) memanggil AI Google Gemini; API key di Properti skrip `NVP_GEMINI_KEY` (opsional `NVP_GEMINI_MODEL`). Harga di invoice = DPP; potongan PPh diatur agar "diterima di rekening" sama dengan nominal bersih di gambar (`bacaanKeInvoice` di index.html).
+- Akun portal `marketing`: hanya menu Penawaran, hanya penawaran miliknya (`dibuatOleh`). Barang & harga wajib dari `hargaPaten` (`{id, nama, satuan, rendah, menengah, tinggi}`, harga sebelum PPN, diisi admin lewat tombol "Daftar Harga"); item penawaran menyimpan `patenId` + `tingkat`. Server (`nvpSimpanMarketing_` di Api.gs) menetapkan harga, nilai PPN, dan nomor penawaran marketing; barang lama tetap memakai harga saat dibuat. Admin & staff bebas mengetik harga.
+- Simpan memakai versi data (`base`/`ver`, MD5). Bila `KONFLIK`, portal menggabungkan per baris (`gabungDaftar`): baris yang diubah di tab ini menang, baris pengguna lain tetap, nomor bentrok diberi nomor berikutnya.
 - Pengeluaran yang berasal dari aplikasi HP (`sumber: 'NVP Operasional'`) dikunci di portal; hanya bisa diubah/dihapus lewat aplikasi.
 
 ## Aplikasi HP (data Drive `NVP_Operasional_Data.json`)
