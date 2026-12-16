@@ -164,6 +164,7 @@
     const IconBriefcase = ({size=20}) => <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="2" y="7" width="20" height="14" rx="2" ry="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></svg>;
     const IconBarChart2 = ({size=20}) => <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>;
     const IconLandmark = ({size=20}) => <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="3" y1="22" x2="21" y2="22"/><line x1="6" y1="18" x2="6" y2="11"/><line x1="10" y1="18" x2="10" y2="11"/><line x1="14" y1="18" x2="14" y2="11"/><line x1="18" y1="18" x2="18" y2="11"/><polygon points="12 2 20 7 4 7"/></svg>;
+    const IconTag = ({size=20}) => <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>;
     const IconFilter = ({size=20}) => <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>;
     const IconDownload = ({size=20}) => <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>;
     const IconCalendar = ({size=20}) => <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>;
@@ -260,6 +261,37 @@
       return nextDocNumber((list || []).filter(d => d && d.id !== oldId), base, hasPpn, item);
     }
     const sortByDateDesc = (arr) => [...arr].sort((a, b) => String(b?.date || '').localeCompare(String(a?.date || '')));
+    // Daftar Harga Paten (dibuat admin): 3 kategori harga per barang, sebelum PPN
+    const TINGKAT_HARGA = [['rendah', 'Harga terendah'], ['menengah', 'Harga menengah'], ['tinggi', 'Harga tertinggi']];
+    const labelTingkat = (t) => ({ rendah: 'Terendah', menengah: 'Menengah', tinggi: 'Tertinggi' })[t] || '';
+    const normalizeHargaPaten = (x) => (Array.isArray(x) ? x : []).filter(h => h && h.id);
+    // Gabung daftar dokumen per baris (3 arah): baris yang diubah/ditambah/dihapus di tab ini diterapkan
+    // ke daftar terbaru di server; baris dari pengguna lain tetap. Nomor yang bentrok diberi nomor berikutnya.
+    const KUNCI_URUT_TANGGAL = ['penawaran', 'invoices', 'expenses', 'suratJalan', 'kwitansi', 'bast', 'spj'];
+    function gabungDaftar(lokal, dasar, server, gantiId) {
+      const punyaId = (arr) => Array.isArray(arr) && arr.every(x => x && typeof x.id === 'string' && x.id);
+      if (!punyaId(lokal) || !punyaId(dasar) || !punyaId(server)) return null;
+      const peta = new Map(server.map(x => [x.id, x]));
+      const mDasar = new Map(dasar.map(x => [x.id, x]));
+      const mLokal = new Map(lokal.map(x => [x.id, x]));
+      dasar.forEach(x => { if (!mLokal.has(x.id)) peta.delete(x.id); });   // dihapus di tab ini
+      lokal.forEach(x => {
+        const asal = mDasar.get(x.id);
+        if (asal && JSON.stringify(asal) === JSON.stringify(x)) return;      // tidak diubah di tab ini → versi server
+        let rec = x;
+        if (!asal && peta.has(x.id)) {                                         // nomor baru bentrok dengan dokumen lain
+          const m = DOC_ID_RE.exec(x.id);
+          if (m) {
+            let maks = 0;
+            [...peta.keys(), ...mLokal.keys()].forEach(id => { const k = DOC_ID_RE.exec(id); if (k && k[2] === m[2] && k[3] === m[3]) maks = Math.max(maks, Number(k[1])); });
+            const baru = `${String(maks + 1).padStart(4, '0')}/${m[2]}/NVP/APK-SERT/${m[3]}`;
+            gantiId[x.id] = baru; rec = { ...x, id: baru };
+          }
+        }
+        peta.set(rec.id, rec);
+      });
+      return [...peta.values()];
+    }
 
     // Menu portal yang bisa diizinkan per akun (harus sama dengan NVP_MENUS di Api.gs)
     const MENU_DEF = [
@@ -280,7 +312,7 @@
     ];
     const MENU_KEYS = MENU_DEF.map(m => m[0]);
     const STAFF_DEFAULT_MENUS = ['kalender', 'penawaran', 'invoice', 'suratjalan', 'kwitansi', 'pengeluaran'];
-    const PERAN_LABEL = { admin: 'Admin', staff: 'Staff', teknisi: 'Teknisi', operation: 'Operation', manager: 'Administration', direktur: 'Direktur' };
+    const PERAN_LABEL = { admin: 'Admin', staff: 'Staff', marketing: 'Marketing', teknisi: 'Teknisi', operation: 'Operation', manager: 'Administration', direktur: 'Direktur' };
     const PERAN_APLIKASI = ['teknisi', 'operation', 'manager', 'direktur'];
 
     // Surat jalan & kwitansi otomatis dari invoice (terhubung lewat field invoiceId)
@@ -1848,6 +1880,7 @@
       const verRef = useRef(undefined);
       const baseDataRef = useRef(null);
       const antrianSimpanRef = useRef(Promise.resolve());
+      const dataTerkiniRef = useRef(null);
       const [cadangan, setCadangan] = useState(null);   // { status, daftar, pesan } — pulihkan SPJ dari cadangan Drive
       const [syncError, setSyncError] = useState('');
       const [isLoggingIn, setIsLoggingIn] = useState(false);
@@ -1884,6 +1917,8 @@
       const [assets, setAssets] = useState([]);
       const [cashTx, setCashTx] = useState([]);
       const [stok, setStok] = useState(() => normalizeStok(null));
+      const [hargaPaten, setHargaPaten] = useState([]);
+      const [patenForm, setPatenForm] = useState(null);
       const [stokForm, setStokForm] = useState({ jenis: 'tabung', media: 'dcp', kapasitas: '', nama: '' });
       const [mutForm, setMutForm] = useState({ tipe: 'awal', itemId: 'STK-DCP', tgl: '', qty: '', nilai: '', ket: '' });
       const [kartuItem, setKartuItem] = useState('STK-DCP');
@@ -1997,12 +2032,13 @@
         if (data.cashTx && Array.isArray(data.cashTx)) setCashTx(data.cashTx);
         setLedger(normalizeLedger(data.ledger));
         setStok(normalizeStok(data.stok));
+        setHargaPaten(normalizeHargaPaten(data.hargaPaten));
       };
 
       // Bentuk data yang disimpan (urutan kunci tetap, agar perbandingan "ada perubahan" akurat)
       const normalizeDb = (data) => {
         const arr = (x) => Array.isArray(x) ? x : [];
-        return { penawaran: arr(data.penawaran), invoices: arr(data.invoices), expenses: arr(data.expenses), suratJalan: arr(data.suratJalan), kwitansi: arr(data.kwitansi), bast: arr(data.bast), spj: arr(data.spj), kopSurat: arr(data.kopSurat), assets: arr(data.assets), cashTx: arr(data.cashTx), ledger: normalizeLedger(data.ledger), stok: normalizeStok(data.stok) };
+        return { penawaran: arr(data.penawaran), invoices: arr(data.invoices), expenses: arr(data.expenses), suratJalan: arr(data.suratJalan), kwitansi: arr(data.kwitansi), bast: arr(data.bast), spj: arr(data.spj), kopSurat: arr(data.kopSurat), assets: arr(data.assets), cashTx: arr(data.cashTx), ledger: normalizeLedger(data.ledger), stok: normalizeStok(data.stok), hargaPaten: normalizeHargaPaten(data.hargaPaten) };
       };
 
       // --- API (GitHub Pages -> Google Apps Script Web App) ---
@@ -2027,10 +2063,23 @@
       // Gabungkan perubahan lokal dengan data terbaru di server: menu yang diubah di tab ini memakai versi tab ini,
       // menu lain memakai versi server (mis. diubah dari perangkat lain atau dari aplikasi HP).
       const gabungDenganServer = (lokal, dasar, server) => {
-        const hasil = {};
+        const hasil = {}, gantiId = {};
         Object.keys(lokal).forEach(k => {
           const berubah = !dasar || JSON.stringify(lokal[k]) !== JSON.stringify(dasar[k]);
-          hasil[k] = berubah || server[k] === undefined ? lokal[k] : server[k];
+          if (!berubah || server[k] === undefined) { hasil[k] = berubah ? lokal[k] : server[k]; return; }
+          const perBaris = dasar && gabungDaftar(lokal[k], dasar[k], server[k], gantiId);
+          hasil[k] = perBaris ? (KUNCI_URUT_TANGGAL.includes(k) ? sortByDateDesc(perBaris) : perBaris) : lokal[k];
+        });
+        // dokumen yang nomornya diganti: perbarui rujukan (mis. SPJ → penawaran, surat jalan → invoice) di baris dari tab ini
+        if (Object.keys(gantiId).length) Object.keys(hasil).forEach(k => {
+          if (!Array.isArray(hasil[k]) || !Array.isArray(lokal[k])) return;
+          const dariLokal = new Set(lokal[k].map(x => x && x.id));
+          hasil[k] = hasil[k].map(x => {
+            if (!x || typeof x !== 'object' || !(dariLokal.has(x.id) || Object.values(gantiId).includes(x.id))) return x;
+            let ubah = null;
+            Object.keys(x).forEach(f => { if (f !== 'id' && typeof x[f] === 'string' && gantiId[x[f]]) { ubah = ubah || { ...x }; ubah[f] = gantiId[x[f]]; } });
+            return ubah || x;
+          });
         });
         return hasil;
       };
@@ -2053,8 +2102,18 @@
             if (r && r.error === 'PORTAL_LAMA') throw new Error('versi data tidak dikenali — muat ulang halaman');
             if (!r || !r.ok) throw new Error((r && r.error) || 'respon tidak valid');
             if (r.ver) verRef.current = r.ver;
-            baseDataRef.current = kirim;
-            lastSavedRef.current = JSON.stringify(kirim);
+            if (r.data) {
+              // Server menetapkan nomor & harga (akun marketing) → tampilkan versi server, perubahan baru di tab ini tetap
+              const server = normalizeDb(typeof r.data === 'string' ? JSON.parse(r.data || '{}') : r.data);
+              const terkini = dataTerkiniRef.current || kirim;
+              const tampil = JSON.stringify(terkini) === JSON.stringify(kirim) ? server : gabungDenganServer(terkini, kirim, server);
+              baseDataRef.current = server;
+              lastSavedRef.current = JSON.stringify(server);
+              applyLoadedData(tampil);
+            } else {
+              baseDataRef.current = kirim;
+              lastSavedRef.current = JSON.stringify(kirim);
+            }
             setSyncError('');
             return true;
           }
@@ -2113,7 +2172,8 @@
 
       useEffect(() => {
         if (!isDataLoaded || !saveAllowedRef.current) return;
-        const dataToSave = { penawaran, invoices, expenses, suratJalan, kwitansi, bast, spj, kopSurat, assets, cashTx, ledger, stok };
+        const dataToSave = { penawaran, invoices, expenses, suratJalan, kwitansi, bast, spj, kopSurat, assets, cashTx, ledger, stok, hargaPaten };
+        dataTerkiniRef.current = dataToSave;
         if (isAPI && JSON.stringify(dataToSave) === lastSavedRef.current) { setIsSyncing(false); return; } // tidak ada perubahan
         setIsSyncing(true);
         const timeoutId = setTimeout(() => {
@@ -2130,7 +2190,7 @@
           }
         }, 1500);
         return () => clearTimeout(timeoutId);
-      }, [penawaran, invoices, expenses, suratJalan, kwitansi, bast, spj, kopSurat, assets, cashTx, ledger, stok, isDataLoaded]);
+      }, [penawaran, invoices, expenses, suratJalan, kwitansi, bast, spj, kopSurat, assets, cashTx, ledger, stok, hargaPaten, isDataLoaded]);
 
       const handleDownloadPDF = () => {
         const element = document.getElementById('print-container');
@@ -2185,6 +2245,7 @@
       ];
       // Admin: semua menu. Staff: dokumen & pengeluaran saja (laporan keuangan, saldo awal, backup/pulihkan tertutup).
       const isAdmin = !!currentUser && (currentUser.role ? currentUser.role === 'admin' : currentUser.username === 'admin');
+      const isMarketing = !!currentUser && currentUser.role === 'marketing';   // hanya penawaran miliknya, harga dari Daftar Harga Paten
       const MENU_LAPORAN = ['labarugi', 'neraca', 'pajak', 'bukubesar', 'datakeu'];
       const userMenus = !currentUser ? [] : (isAdmin ? MENU_KEYS : (Array.isArray(currentUser.menus) ? currentUser.menus : STAFF_DEFAULT_MENUS));
       const can = (k) => k === 'dashboard' || userMenus.includes(k);
@@ -2298,7 +2359,7 @@
           const uname = u.username || creds.username;
           setCurrentUser({ username: uname, name: u.name || uname, initial: u.initial || (uname[0] || '?').toUpperCase(), role: u.role || (uname === 'admin' ? 'admin' : 'staff'), menus: Array.isArray(u.menus) ? u.menus : undefined });
           authFailedRef.current = false;
-          setActiveTab('dashboard');
+          setActiveTab(u.role === 'marketing' ? 'penawaran' : 'dashboard');
           setIsLoggedIn(true);
         } catch (err) {
           setLoginError('Tidak dapat terhubung ke server data. Periksa koneksi internet dan API_URL di config.js.');
@@ -2320,7 +2381,7 @@
       const handleLogout = async () => {
         if (isAPI && apiCredsRef.current) {
           // Simpan dulu perubahan yang belum terkirim, baru kosongkan data dari memori browser.
-          const pending = { penawaran, invoices, expenses, suratJalan, kwitansi, bast, spj, kopSurat, assets, cashTx, ledger, stok };
+          const pending = { penawaran, invoices, expenses, suratJalan, kwitansi, bast, spj, kopSurat, assets, cashTx, ledger, stok, hargaPaten };
           if (saveAllowedRef.current && JSON.stringify(pending) !== lastSavedRef.current) {
             const ok = await saveToServer(pending);
             if (!ok && !authFailedRef.current) return; // tetap login agar data tidak hilang
@@ -2329,7 +2390,7 @@
           apiCredsRef.current = null;
           lastSavedRef.current = null;
           setPenawaran([]); setInvoices([]); setExpenses([]); setSuratJalan([]); setKwitansi([]); setBast([]); setBastForm(null); setSpj([]); setKopSurat([]); setSpjForm(null);
-          setAssets([]); setCashTx([]); setLedger(normalizeLedger(null));
+          setAssets([]); setCashTx([]); setLedger(normalizeLedger(null)); setStok(normalizeStok(null)); setHargaPaten([]); setPatenForm(null);
           setActiveTab('dashboard');
         }
         setActiveTab('dashboard');
@@ -2546,7 +2607,7 @@
       const openNewModal = (type) => {
         setFormError('');
         setEditingId(null);
-        if (type === 'penawaran') { setPenawaranForm(emptyPenawaranForm); setPenawaranModalOpen(true); }
+        if (type === 'penawaran') { setPenawaranForm(isMarketing ? { ...emptyPenawaranForm, signerName: currentUser?.name || '', items: [{ desc: '', qty: 1, price: 0, patenId: '', tingkat: 'menengah' }] } : emptyPenawaranForm); setPenawaranModalOpen(true); }
         else if (type === 'invoice') { setInvoiceForm(emptyInvoiceForm); setBacaHasil(null); setInvoiceModalOpen(true); }
         else if (type === 'sj') { setSjForm(emptySjForm); setSJModalOpen(true); }
         else if (type === 'kwitansi') { setKwitansiForm(emptyKwitansiForm); setKwitansiModalOpen(true); }
@@ -2569,8 +2630,15 @@
       };
 
       const handleSavePenawaran = () => {
+        if (isMarketing) {
+          const its = penawaranForm.items || [];
+          if (!its.length) { setFormError('Tambahkan minimal satu barang.'); return; }
+          if (its.some(it => !it || (it.patenId ? !it.tingkat : !String(it.desc || '').trim()))) { setFormError('Pilih barang dan kategori harga dari Daftar Harga Paten pada setiap baris.'); return; }
+          if (its.some(it => !(num(it.price) > 0))) { setFormError('Harga kategori yang dipilih belum diisi admin — pilih kategori lain atau hubungi admin.'); return; }
+        }
         const err = validasiItem(penawaranForm, 'penawaran'); if (err) { setFormError(err); return; }
         const completeItem = { ...penawaranForm, items: (penawaranForm.items||[]).filter(it => String(it?.desc || '').trim()), ...hitungNilaiDokumen(penawaranForm) };
+        if (!editingId && currentUser?.username) completeItem.dibuatOleh = currentUser.username;
         const id = editingId ? keepOrRenumber(penawaran, 'PNW', true, editingId, completeItem) : nextDocNumber(penawaran, 'PNW', true, completeItem);
         const newArray = editingId ? (penawaran||[]).map(p => p?.id === editingId ? { ...completeItem, id } : p) : [...(penawaran||[]), { ...completeItem, id }];
         setPenawaran(sortByDateDesc(newArray));
@@ -2774,7 +2842,7 @@
         handleBackup('sebelum-pulihkan'); // cadangan otomatis data saat ini
         setPenawaran(arr(d.penawaran)); setInvoices(arr(d.invoices)); setExpenses(arr(d.expenses));
         setSuratJalan(arr(d.suratJalan)); setKwitansi(arr(d.kwitansi)); setBast(arr(d.bast)); setSpj(arr(d.spj)); setKopSurat(arr(d.kopSurat));
-        setAssets(arr(d.assets)); setCashTx(arr(d.cashTx)); setLedger(normalizeLedger(d.ledger)); setStok(normalizeStok(d.stok));
+        setAssets(arr(d.assets)); setCashTx(arr(d.cashTx)); setLedger(normalizeLedger(d.ledger)); setStok(normalizeStok(d.stok)); if (Array.isArray(d.hargaPaten)) setHargaPaten(normalizeHargaPaten(d.hargaPaten));
         saveAllowedRef.current = true;
         setLoadError('');
         setRestorePreview(null);
@@ -3660,6 +3728,7 @@
               <p className="text-sm text-slate-500 mt-1">Selamat bekerja, {currentUser?.name}. Menu yang tampil sesuai izin dari admin.</p>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-6">
+              {can('penawaran') && (() => { const pt = (penawaran || []).filter(p => p && (p.date || '').startsWith(y)); return kartu(`Penawaran ${y}`, pt.length, `Nilai ${formatIDR(pt.reduce((a, p) => a + num(p.total), 0))}`, IconFileText, 'bg-indigo-50 text-indigo-600', () => setActiveTab('penawaran')); })()}
               {(can('invoice') || can('kalender')) && kartu(`Invoice ${y}`, invTahun.length, 'Dokumen invoice tahun ini', IconFileText, 'bg-blue-50 text-blue-600', () => setActiveTab(can('invoice') ? 'invoice' : 'kalender'))}
               {(can('invoice') || can('kalender')) && kartu('Belum lunas', belum.length, `Tagihan ${formatIDR(belum.reduce((a, i) => a + invTagihan(i), 0))}`, IconWallet, 'bg-amber-50 text-amber-600', () => setActiveTab(can('invoice') ? 'invoice' : 'kalender'))}
               {(can('suratjalan') || can('invoice')) && kartu('Surat jalan bulan ini', sjBulan.length, 'Termasuk yang dibuat otomatis dari invoice', IconTruck, 'bg-emerald-50 text-emerald-600', () => setActiveTab(can('suratjalan') ? 'suratjalan' : 'invoice'))}
@@ -3869,6 +3938,60 @@
         );
       };
 
+      // --- Daftar Harga Paten (hanya admin): dipakai wajib oleh akun marketing ---
+      const simpanPaten = () => {
+        const rows = patenForm.filter(h => String(h.nama || '').trim() || num(h.rendah) || num(h.menengah) || num(h.tinggi));
+        for (const h of rows) {
+          const nama = String(h.nama || '').trim();
+          if (!nama) { setFormError('Nama barang wajib diisi pada setiap baris.'); return; }
+          if (!(num(h.rendah) > 0 || num(h.menengah) > 0 || num(h.tinggi) > 0)) { setFormError(`Isi minimal satu harga untuk "${nama}".`); return; }
+          const isi = TINGKAT_HARGA.map(([t]) => num(h[t])).filter(v => v > 0);
+          if (isi.some((v, i) => i > 0 && v < isi[i - 1])) { setFormError(`Urutan harga "${nama}" harus terendah ≤ menengah ≤ tertinggi.`); return; }
+        }
+        const namaSama = rows.map(h => String(h.nama).trim().toLowerCase()).find((n, i, a) => a.indexOf(n) !== i);
+        if (namaSama) { setFormError(`Nama barang "${namaSama}" tercantum dua kali.`); return; }
+        setHargaPaten(rows.map(h => ({ id: h.id || ('hp-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7)), nama: String(h.nama).trim(), satuan: String(h.satuan || '').trim(), rendah: rp(h.rendah), menengah: rp(h.menengah), tinggi: rp(h.tinggi) })));
+        setPatenForm(null); setFormError('');
+      };
+      const renderPatenModal = () => {
+        const ubah = (i, patch) => setPatenForm(f => f.map((x, j) => j === i ? { ...x, ...patch } : x));
+        const cls = 'w-full bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-sm outline-none focus:ring-2 focus:ring-amber-400';
+        return (
+          <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+            <div className="bg-white rounded-3xl shadow-2xl w-full max-w-4xl max-h-[90vh] overflow-hidden flex flex-col border border-slate-100">
+              <div className="flex justify-between items-center p-6 border-b border-slate-100 bg-amber-50/50">
+                <div>
+                  <h3 className="text-xl font-black text-slate-800">Daftar Harga Paten</h3>
+                  <p className="text-xs text-slate-500 mt-1">Harga satuan <b>sebelum PPN</b>. Akun marketing wajib memilih barang & salah satu kategori harga dari daftar ini; admin & staff bebas mengetik harga.</p>
+                </div>
+                <button onClick={() => { setPatenForm(null); setFormError(''); }} className="p-2 text-slate-400 hover:text-slate-700 rounded-full"><IconX size={24} /></button>
+              </div>
+              <div className="p-6 overflow-y-auto flex-1 space-y-2">
+                <div className="hidden sm:grid grid-cols-[1fr_90px_120px_120px_120px_36px] gap-2 text-[11px] font-bold text-slate-500 uppercase px-1">
+                  <span>Nama barang / jasa</span><span>Satuan</span><span>Terendah</span><span>Menengah</span><span>Tertinggi</span><span></span>
+                </div>
+                {patenForm.length === 0 && <p className="text-sm text-slate-400 text-center py-6">Belum ada barang. Klik "Tambah barang".</p>}
+                {patenForm.map((h, i) => (
+                  <div key={h.id || 'baru' + i} className="grid grid-cols-2 sm:grid-cols-[1fr_90px_120px_120px_120px_36px] gap-2 items-center bg-slate-50 sm:bg-transparent p-2 sm:p-0 rounded-xl">
+                    <input aria-label="Nama barang" value={h.nama || ''} onChange={(e) => ubah(i, { nama: e.target.value })} placeholder="mis. APAR Powder 3 kg" className={cls + ' col-span-2 sm:col-span-1'} />
+                    <input aria-label="Satuan" value={h.satuan || ''} onChange={(e) => ubah(i, { satuan: e.target.value })} placeholder="unit" className={cls} />
+                    {TINGKAT_HARGA.map(([t, l]) => <input key={t} type="number" min="0" aria-label={l} title={l} value={h[t] ?? ''} onChange={(e) => ubah(i, { [t]: e.target.value })} placeholder={labelTingkat(t)} className={cls + ' tabular-nums'} />)}
+                    <button onClick={() => setPatenForm(f => f.filter((_, j) => j !== i))} className="p-1.5 text-rose-500 justify-self-center" aria-label="Hapus barang"><IconTrash2 size={18} /></button>
+                  </div>
+                ))}
+                <button onClick={() => setPatenForm(f => [...f, { id: '', nama: '', satuan: '', rendah: '', menengah: '', tinggi: '' }])} className="mt-2 text-sm text-amber-700 font-bold bg-amber-50 border border-amber-200 px-3 py-1.5 rounded-lg flex items-center gap-1"><IconPlus size={16}/> Tambah barang</button>
+                <p className="text-xs text-slate-500 pt-2">Perubahan harga berlaku untuk penawaran baru. Penawaran yang sudah dibuat tetap memakai harga saat dibuat.</p>
+              </div>
+              <div className="p-4 border-t bg-slate-50 flex flex-wrap items-center justify-end gap-2">
+                {formError && <p className="text-sm text-rose-600 font-semibold mr-auto">{formError}</p>}
+                <button onClick={() => { setPatenForm(null); setFormError(''); }} className="px-4 py-2 font-bold text-slate-600 rounded-xl">Batal</button>
+                <button onClick={simpanPaten} className="px-5 py-2 bg-amber-600 text-white font-bold rounded-xl shadow-md">Simpan daftar</button>
+              </div>
+            </div>
+          </div>
+        );
+      };
+
       const renderPenawaran = () => (
         <div className="space-y-6">
           <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
@@ -3885,10 +4008,12 @@
               <div className="flex gap-2">
                 <button onClick={() => handlePrintAllPenawaran(false)} className="text-slate-600 hover:bg-slate-100 font-bold px-4 py-2 rounded-xl text-sm flex items-center gap-2"><IconPrinter size={16} /> Cetak</button>
                 <button onClick={() => handlePrintAllPenawaran(true)} className="text-slate-600 hover:bg-slate-100 font-bold px-4 py-2 rounded-xl text-sm flex items-center gap-2"><IconDownload size={16} /> PDF</button>
+                {isAdmin && <button onClick={() => { setFormError(''); setPatenForm(hargaPaten.map(h => ({ ...h }))); }} className="text-amber-700 bg-amber-50 border border-amber-200 hover:bg-amber-100 font-bold px-4 py-2 rounded-xl text-sm flex items-center gap-2" title="Harga paten untuk akun marketing"><IconTag size={16} /> Daftar Harga</button>}
                 <button onClick={() => openNewModal('penawaran')} className="bg-indigo-600 text-white px-5 py-2.5 rounded-xl text-sm font-bold flex items-center gap-2 hover:bg-indigo-700"><IconPlus size={18} /> Buat Baru</button>
               </div>
             </div>
           </div>
+          {isMarketing && <p className="text-sm bg-indigo-50 border border-indigo-100 text-indigo-900 rounded-xl px-4 py-3">Anda hanya melihat penawaran buatan Anda sendiri. Barang & harga dipilih dari <b>Daftar Harga Paten</b> yang ditetapkan admin ({hargaPaten.length} barang); nomor penawaran diberikan otomatis saat tersimpan.</p>}
           <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden overflow-x-auto">
             <table className="w-full text-left min-w-[800px]">
               <thead className="bg-slate-50 border-b border-slate-200">
@@ -3908,7 +4033,7 @@
                   <tr key={pnw?.id || Math.random()} className="hover:bg-slate-50/80 transition-colors group">
                     <td className="px-6 py-4 font-bold text-indigo-700 text-sm">{pnw?.id}</td>
                     <td className="px-6 py-4 text-slate-600 text-sm font-medium">{pnw?.date}</td>
-                    <td className="px-6 py-4 text-slate-800 text-sm font-semibold">{pnw?.customer}</td>
+                    <td className="px-6 py-4 text-slate-800 text-sm font-semibold">{pnw?.customer}{!isMarketing && pnw?.dibuatOleh && pnw.dibuatOleh !== currentUser?.username && <span className="block text-[11px] font-medium text-slate-400">oleh {pnw.dibuatOleh}</span>}</td>
                     <td className="px-6 py-4">
                       <span className={`px-2.5 py-1 border rounded-md text-xs font-bold ${pnw?.usePpn ? 'bg-indigo-50 border-indigo-100 text-indigo-700':'bg-slate-100 border-slate-200 text-slate-600'}`}>{pnw?.usePpn ? 'PPN':'Non-PPN'}</span>
                     </td>
@@ -3951,11 +4076,35 @@
                   <div>
                     <div className="flex justify-between items-center mb-4">
                       <label className="block text-base font-black text-slate-800">Rincian Item</label>
-                      <button onClick={() => setPenawaranForm({...penawaranForm, items: [...(penawaranForm.items||[]), { desc: '', qty: 1, price: 0 }]})} className="text-sm text-indigo-600 font-bold bg-indigo-50 px-3 py-1.5 rounded-lg"><IconPlus size={16}/></button>
+                      <button onClick={() => setPenawaranForm({...penawaranForm, items: [...(penawaranForm.items||[]), isMarketing ? { desc: '', qty: 1, price: 0, patenId: '', tingkat: 'menengah' } : { desc: '', qty: 1, price: 0 }]})} className="text-sm text-indigo-600 font-bold bg-indigo-50 px-3 py-1.5 rounded-lg" aria-label="Tambah baris"><IconPlus size={16}/></button>
                     </div>
                     <div className="space-y-2">
-                      {(penawaranForm.items||[]).map((item, index) => (
-                        <div key={index} className="flex gap-3 items-center bg-slate-50 p-3 rounded-xl border border-slate-200">
+                      {isMarketing && !hargaPaten.length && <p className="text-sm bg-amber-50 border border-amber-200 text-amber-800 rounded-xl px-4 py-3">Daftar Harga Paten masih kosong — minta admin mengisinya terlebih dahulu.</p>}
+                      {isMarketing ? (penawaranForm.items||[]).map((item, index) => {
+                        const ubahBaris = (patch) => setPenawaranForm(f => ({ ...f, items: (f.items||[]).map((x, i) => i === index ? { ...x, ...patch } : x) }));
+                        const pilih = (patenId, tingkat) => { const h = hargaPaten.find(x => x.id === patenId); ubahBaris(h ? { patenId, tingkat, desc: h.nama, price: rp(h[tingkat]) } : { patenId: '', tingkat, desc: '', price: 0 }); };
+                        const terkunci = !item?.patenId && String(item?.desc || '').trim();
+                        return (
+                        <div key={index} className="flex flex-wrap sm:flex-nowrap gap-2 items-center bg-slate-50 p-3 rounded-xl border border-slate-200">
+                          {terkunci ? <span className="flex-1 min-w-[180px] text-sm font-semibold text-slate-700 px-1" title="Baris dari admin">{item.desc} <span className="text-[11px] font-medium text-slate-400">(dari admin)</span></span> : <>
+                          <select aria-label="Barang" value={item?.patenId || ''} onChange={(e) => pilih(e.target.value, item?.tingkat || 'menengah')} className="flex-1 min-w-[180px] bg-white border rounded-lg px-3 py-1.5 text-sm outline-none">
+                            <option value="">— Pilih barang —</option>
+                            {hargaPaten.map(h => <option key={h.id} value={h.id}>{h.nama}{h.satuan ? ` (${h.satuan})` : ''}</option>)}
+                            {item?.patenId && !hargaPaten.some(h => h.id === item.patenId) && <option value={item.patenId}>{item.desc} (tidak ada lagi di daftar)</option>}
+                          </select>
+                          <select aria-label="Kategori harga" value={item?.tingkat || 'menengah'} onChange={(e) => pilih(item?.patenId || '', e.target.value)} className="w-56 bg-white border rounded-lg px-3 py-1.5 text-sm outline-none">
+                            {TINGKAT_HARGA.map(([t, l]) => { const h = hargaPaten.find(x => x.id === item?.patenId); return <option key={t} value={t} disabled={!!h && !(num(h[t]) > 0)}>{l}{h ? (num(h[t]) > 0 ? ` — ${formatIDR(h[t])}` : ' (kosong)') : ''}</option>; })}
+                          </select></>}
+                          <input type="number" aria-label="Qty" placeholder="Qty" min="1" value={item?.qty} onChange={(e) => ubahBaris({ qty: Number(e.target.value) })} className="w-20 bg-white border rounded-lg px-3 py-1.5 text-sm outline-none" />
+                          <span className="w-36 text-right text-sm font-bold text-slate-800 tabular-nums" title="Harga satuan sebelum PPN (terkunci)">{item?.price ? formatIDR(item.price) : '—'}</span>
+                          <button onClick={() => setPenawaranForm(f => ({ ...f, items: (f.items||[]).filter((_, i) => i !== index) }))} className="p-1.5 text-rose-500"><IconTrash2 size={18} /></button>
+                        </div>);
+                      }) : (penawaranForm.items||[]).map((item, index) => (
+                        <div key={index} className="flex flex-wrap sm:flex-nowrap gap-3 items-center bg-slate-50 p-3 rounded-xl border border-slate-200">
+                          {hargaPaten.length > 0 && <select aria-label="Pilih dari daftar harga" value="" onChange={(e) => { const [pid, t] = e.target.value.split('|'); const h = hargaPaten.find(x => x.id === pid); if (!h) return; setPenawaranForm(f => ({ ...f, items: (f.items||[]).map((x, i) => i === index ? { ...x, desc: h.nama, price: rp(h[t]), patenId: h.id, tingkat: t } : x) })); }} className="w-28 bg-white border border-amber-200 text-amber-800 rounded-lg px-2 py-1.5 text-xs font-bold outline-none" title="Isi dari Daftar Harga Paten">
+                            <option value="">Daftar harga…</option>
+                            {hargaPaten.map(h => <optgroup key={h.id} label={h.nama}>{TINGKAT_HARGA.map(([t]) => num(h[t]) > 0 && <option key={t} value={`${h.id}|${t}`}>{labelTingkat(t)} — {formatIDR(h[t])}</option>)}</optgroup>)}
+                          </select>}
                           <input type="text" placeholder="Deskripsi" value={item?.desc} onChange={(e) => { const n = [...(penawaranForm.items||[])]; n[index].desc = e.target.value; setPenawaranForm({...penawaranForm, items: n}); }} className="flex-1 bg-white border rounded-lg px-3 py-1.5 text-sm outline-none" />
                           <input type="number" placeholder="Qty" value={item?.qty} onChange={(e) => { const n = [...(penawaranForm.items||[])]; n[index].qty = Number(e.target.value); setPenawaranForm({...penawaranForm, items: n}); }} className="w-20 bg-white border rounded-lg px-3 py-1.5 text-sm outline-none" />
                           <input type="number" placeholder="Harga" value={item?.price} onChange={(e) => { const n = [...(penawaranForm.items||[])]; n[index].price = Number(e.target.value); setPenawaranForm({...penawaranForm, items: n}); }} className="w-36 bg-white border rounded-lg px-3 py-1.5 text-sm outline-none" />
@@ -3964,6 +4113,12 @@
                       ))}
                     </div>
                   </div>
+                  {(penawaranForm.items||[]).length > 0 && (() => { const n = hitungNilaiDokumen(penawaranForm); return (
+                    <div className="flex flex-wrap justify-end gap-x-6 gap-y-1 text-sm text-slate-600 px-1">
+                      <span>Subtotal <b className="text-slate-800 tabular-nums">{formatIDR(n.subtotal)}</b></span>
+                      {penawaranForm.usePpn && <span>PPN <b className="text-slate-800 tabular-nums">{formatIDR(n.ppn)}</b></span>}
+                      <span>Total <b className="text-indigo-700 tabular-nums">{formatIDR(n.total)}</b></span>
+                    </div>); })()}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-slate-50 p-4 rounded-xl border">
                     <div className="col-span-2"><label className="block text-sm font-bold text-slate-700 mb-1">Catatan</label><textarea rows="2" value={penawaranForm.notes} onChange={(e) => setPenawaranForm({...penawaranForm, notes: e.target.value})} className="w-full border rounded-xl p-3 bg-white outline-none text-sm"></textarea></div>
                     <div><label className="block text-sm font-bold text-slate-700 mb-1">Nama TTD</label><input type="text" value={penawaranForm.signerName} onChange={(e) => setPenawaranForm({...penawaranForm, signerName: e.target.value})} className="w-full border rounded-xl px-3 py-2 bg-white text-sm outline-none" /></div>
@@ -3978,6 +4133,7 @@
               </div>
             </div>
           )}
+          {isAdmin && patenForm && renderPatenModal()}
         </div>
       );
 
@@ -5533,6 +5689,7 @@
                       <span className="block text-sm font-bold text-slate-700 mb-2">Peran</span>
                       <div className="grid sm:grid-cols-2 gap-3">
                         {[['staff', 'Staff portal', 'Portal keuangan: hanya menu yang dicentang di bawah'], ['admin', 'Admin portal', 'Semua menu, kelola pengguna, backup & pulihkan'],
+                          ['marketing', 'Marketing', 'Portal: hanya membuat penawaran miliknya, harga dari Daftar Harga Paten'],
                           ['manager', 'Administration', 'Aplikasi: buat tugas pemeriksaan/refill/pengadaan, periksa gaji, pantau alur'], ['operation', 'Operation', 'Aplikasi: cek tugas dari Administration, tunjuk teknisi, periksa hasil'],
                           ['teknisi', 'Teknisi', 'Aplikasi: kerjakan tugas, lapor kerja, pengajuan gaji'], ['direktur', 'Direktur', 'Aplikasi: bayar pengajuan, kas keluar, pantau alur tugas']].map(([v, l, d]) => (
                           <label key={v} className={`flex items-start gap-3 p-3 rounded-xl border cursor-pointer ${f.role === v ? 'border-red-500 bg-red-50/50' : 'border-slate-200'} ${!f.isNew && currentUser && f.username === currentUser.username && v !== 'admin' ? 'opacity-40 pointer-events-none' : ''}`}>
@@ -5542,6 +5699,7 @@
                         ))}
                       </div>
                     </div>
+                    {f.role === 'marketing' && <p className="text-xs bg-indigo-50 border border-indigo-100 text-indigo-800 rounded-xl p-3">Akun marketing hanya membuka menu <b>Penawaran</b>: melihat, membuat, mencetak, dan menghapus penawaran buatannya sendiri. Barang & harga wajib dipilih dari <b>Daftar Harga Paten</b> (tombol "Daftar Harga" di menu Penawaran).</p>}
                     {PERAN_APLIKASI.includes(f.role) && <p className="text-xs bg-blue-50 border border-blue-100 text-blue-800 rounded-xl p-3">Akun ini dipakai di aplikasi <b>NVP Operasional</b> (viopran.com/app) dan tidak bisa membuka portal keuangan. Pembayaran yang ditandai Direktur di aplikasi otomatis tercatat di menu Pengeluaran.</p>}
                     {f.role === 'staff' && (
                       <div>
