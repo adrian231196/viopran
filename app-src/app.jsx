@@ -1059,6 +1059,13 @@ const Ico = (e) => {
         <circle cx="12" cy="13" r="4" />
       </React.Fragment>
     ),
+    galeri: (
+      <React.Fragment>
+        <rect x="3" y="4" width="18" height="16" rx="2" />
+        <circle cx="9" cy="10" r="2" />
+        <path d="M21 17l-5-5-9 8" />
+      </React.Fragment>
+    ),
     folder: (
       <React.Fragment>
         <path d="M3 6h6l2 2h10v11H3z" />
@@ -1249,8 +1256,20 @@ function Segmen(e) {
   );
 }
 function FotoInput(e) {
-  let { label: a, list: t, setList: n, max: r = 6 } = e;
-  const l = useRef(null);
+  // galeri: tampilkan juga tombol "Galeri" (pilih foto/tangkapan layar yang sudah ada di HP, mis. bukti transfer)
+  let { label: a, list: t, setList: n, max: r = 6, galeri: g } = e;
+  const l = useRef(null),
+    lg = useRef(null);
+  const tambah = async (e) => {
+    const a = Array.from(e.target.files || []);
+    e.target.value = "";
+    const l = [];
+    for (const e of a.slice(0, r - t.length))
+      try {
+        l.push(await resizeImage(e));
+      } catch (e) {}
+    n([...t, ...l].slice(0, r));
+  };
   return (
     <div>
       <div className="text-xs font-bold text-slate-600 mb-1.5">
@@ -1282,28 +1301,22 @@ function FotoInput(e) {
             className="aspect-square rounded-xl border-2 border-dashed border-slate-300 text-slate-500 flex flex-col items-center justify-center text-[11px] font-bold"
           >
             <Ico d={I.cam} />
-            Foto
+            {g ? "Kamera" : "Foto"}
+          </button>
+        )}
+        {g && t.length < r && (
+          <button
+            type="button"
+            onClick={() => lg.current && lg.current.click()}
+            className="aspect-square rounded-xl border-2 border-dashed border-slate-300 text-slate-500 flex flex-col items-center justify-center text-[11px] font-bold"
+          >
+            <Ico d={I.galeri} />
+            Galeri
           </button>
         )}
       </div>
-      <input
-        ref={l}
-        type="file"
-        accept="image/*"
-        capture="environment"
-        multiple={!0}
-        className="hidden"
-        onChange={async (e) => {
-          const a = Array.from(e.target.files || []);
-          e.target.value = "";
-          const l = [];
-          for (const e of a.slice(0, r))
-            try {
-              l.push(await resizeImage(e));
-            } catch (e) {}
-          n([...t, ...l].slice(0, r));
-        }}
-      />
+      <input ref={l} type="file" accept="image/*" capture="environment" multiple={!0} className="hidden" onChange={tambah} />
+      {g && <input ref={lg} type="file" accept="image/*" multiple={!0} className="hidden" aria-label={a + " dari galeri"} onChange={tambah} />}
     </div>
   );
 }
@@ -5243,6 +5256,7 @@ function DetailAju(e) {
             </Lab>
           )}
           <FotoInput
+            galeri
             label="Bukti pembayaran"
             list={u.bukti}
             setList={(e) =>
@@ -5782,7 +5796,7 @@ function FormPengeluaran(e) {
           <Lab t="No. nota / referensi transfer" hint="opsional">
             <input value={l.ref} onChange={(e) => m("ref", e.target.value)} placeholder="mis. INV-123 / IB-456789" className={inp} />
           </Lab>
-          <FotoInput label="Foto nota / bukti bayar" list={l.bukti} setList={(e) => m("bukti", e)} max={3} />
+          <FotoInput galeri label="Foto nota / bukti bayar" list={l.bukti} setList={(e) => m("bukti", e)} max={3} />
           <label className="flex items-start gap-3 bg-slate-50 border border-slate-200 rounded-xl p-3">
             <input
               type="checkbox"
