@@ -47,8 +47,8 @@ var NVP_BACKUP_FOLDER = 'NVP Backup';
 // ---- Daftar menu & data yang dipakai tiap menu (harus sama dengan index.html)
 var NVP_MENUS = ['kalender', 'penawaran', 'invoice', 'suratjalan', 'kwitansi', 'bast', 'spj', 'pengeluaran', 'stok', 'labarugi', 'neraca', 'pajak', 'bukubesar', 'datakeu'];
 var NVP_STAFF_DEFAULT = ['kalender', 'penawaran', 'invoice', 'suratjalan', 'kwitansi', 'pengeluaran'];
-var NVP_DATA_KEYS = ['penawaran', 'invoices', 'expenses', 'suratJalan', 'kwitansi', 'bast', 'spj', 'kopSurat', 'assets', 'cashTx', 'ledger', 'stok', 'hargaPaten', 'tutupBuku'];   // tutupBuku hanya diubah admin
-var NVP_LAPORAN_READ = ['invoices', 'expenses', 'assets', 'cashTx', 'ledger', 'stok'];
+var NVP_DATA_KEYS = ['penawaran', 'invoices', 'expenses', 'suratJalan', 'kwitansi', 'bast', 'spj', 'kopSurat', 'assets', 'cashTx', 'ledger', 'stok', 'hargaPaten', 'tutupBuku', 'dividen'];   // tutupBuku & dividen hanya diubah admin
+var NVP_LAPORAN_READ = ['invoices', 'expenses', 'assets', 'cashTx', 'ledger', 'stok', 'dividen'];
 var NVP_MENU_DATA = {
   kalender:    { read: ['invoices'],                           write: [] },
   penawaran:   { read: ['penawaran', 'hargaPaten'],            write: ['penawaran'] },   // hargaPaten hanya diubah admin
@@ -623,7 +623,7 @@ function nvpSimpanMarketing_(incoming, currentRaw, me) {
 // ---------------------------------------------------------------------
 // Tutup buku: data keuangan tahun yang sudah ditutup dikunci (aturan sama dengan jagaTutupBuku di index.html)
 // ---------------------------------------------------------------------
-var NVP_KUNCI_TUTUP = [['invoices', 'date', ['paidDate', 'bayarKe']], ['expenses', 'date', ['paidDate', 'akunKas', 'cicilanTalangan']], ['assets', 'date', []], ['cashTx', 'date', []]];
+var NVP_KUNCI_TUTUP = [['invoices', 'date', ['paidDate', 'bayarKe']], ['expenses', 'date', ['paidDate', 'akunKas', 'cicilanTalangan']], ['assets', 'date', []], ['cashTx', 'date', []], ['dividen', 'date', ['bayar', 'setorPph']]];
 function nvpStabil_(v) {
   if (Array.isArray(v)) return '[' + v.map(nvpStabil_).join(',') + ']';
   if (v && typeof v === 'object') return '{' + Object.keys(v).filter(function (k) { return v[k] !== undefined && v[k] !== null; }).sort().map(function (k) { return JSON.stringify(k) + ':' + nvpStabil_(v[k]); }).join(',') + '}';
@@ -633,6 +633,11 @@ function nvpTahunTutup_(list) {
   var out = {};
   (Array.isArray(list) ? list : []).forEach(function (t) { if (t && /^\d{4}$/.test(String(t.tahun))) out[String(t.tahun)] = true; });
   return out;
+}
+/** Bagian pelunasan yang bertanggal di tahun tertutup (pelunasan, cicilan talangan, pembayaran & setoran PPh dividen) — tidak boleh berubah. */
+function nvpBagianKunci_(x, kena) {
+  var di = function (arr) { return (Array.isArray(arr) ? arr : []).filter(function (c) { return c && kena(c.tgl); }); };
+  return nvpStabil_({ p: kena(x.paidDate) ? [x.paidDate, x.akunKas || '', x.bayarKe || ''] : '', c: di(x.cicilanTalangan), b: di(x.bayar), s: x.setorPph && kena(x.setorPph.tgl) ? x.setorPph : '' });
 }
 function nvpJagaTutupBuku_(data, currentRaw) {
   var cur;
@@ -655,8 +660,7 @@ function nvpJagaTutupBuku_(data, currentRaw) {
       if (!o) { if (kena(r[tf])) { n++; return; } hasil.push(r); return; }
       if (!kena(o[tf]) && !kena(r[tf])) { hasil.push(r); return; }
       if (nvpStabil_(o) === nvpStabil_(r)) { hasil.push(r); return; }
-      var cicilKunci = function (x) { return nvpStabil_((Array.isArray(x.cicilanTalangan) ? x.cicilanTalangan : []).filter(function (c) { return c && kena(c.tgl); })); };   // cicilan di tahun tertutup tidak boleh berubah
-      if (kena(o[tf]) && kena(r[tf]) && bayar.length && tanpa(o, bayar) === tanpa(r, bayar) && !kena(o.paidDate) && !kena(r.paidDate) && cicilKunci(o) === cicilKunci(r)) { hasil.push(r); return; }
+      if (kena(o[tf]) && kena(r[tf]) && bayar.length && tanpa(o, bayar) === tanpa(r, bayar) && nvpBagianKunci_(o, kena) === nvpBagianKunci_(r, kena)) { hasil.push(r); return; }
       n++; hasil.push(o);
     });
     lama.forEach(function (o) { if (o && o.id && !ada[o.id] && kena(o[tf])) { n++; hasil.push(o); } });
