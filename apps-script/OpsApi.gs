@@ -699,6 +699,11 @@ function opsJagaPengeluaran_(incoming, currentRaw) {
     if (e.paymentStatus === 'utang' && !tglOk) return e; // pelunasan utang tidak bisa dibatalkan dari portal (tab lama)
     c.paidDate = tglOk ? inc.paidDate : '';
     c.akunKas = inc.akunKas === 'tunai' ? 'tunai' : 'bank';
+    if (e.paymentStatus !== 'utang') {   // pengembalian dana talangan sebagian-sebagian (cicilan) dari panel Dana talangan
+      var cic = (Array.isArray(inc.cicilanTalangan) ? inc.cicilanTalangan : []).filter(function (x) { return x && /^\d{4}-\d{2}-\d{2}$/.test(x.tgl || '') && Number(x.jumlah) > 0; }).slice(0, 200)
+        .map(function (x) { return { id: String(x.id == null ? '' : x.id).slice(0, 40), tgl: x.tgl, jumlah: Math.round(Number(x.jumlah)), akun: x.akun === 'tunai' ? 'tunai' : 'bank' }; });
+      if (cic.length) c.cicilanTalangan = cic; else delete c.cicilanTalangan;
+    }
     return c;
   });
   out.expenses = incoming.expenses.filter(function (e) { return !(e && e.sumber === 'NVP Operasional'); }).concat(dijaga);
