@@ -623,7 +623,7 @@ function nvpSimpanMarketing_(incoming, currentRaw, me) {
 // ---------------------------------------------------------------------
 // Tutup buku: data keuangan tahun yang sudah ditutup dikunci (aturan sama dengan jagaTutupBuku di index.html)
 // ---------------------------------------------------------------------
-var NVP_KUNCI_TUTUP = [['invoices', 'date', ['paidDate', 'bayarKe']], ['expenses', 'date', ['paidDate', 'akunKas']], ['assets', 'date', []], ['cashTx', 'date', []]];
+var NVP_KUNCI_TUTUP = [['invoices', 'date', ['paidDate', 'bayarKe']], ['expenses', 'date', ['paidDate', 'akunKas', 'cicilanTalangan']], ['assets', 'date', []], ['cashTx', 'date', []]];
 function nvpStabil_(v) {
   if (Array.isArray(v)) return '[' + v.map(nvpStabil_).join(',') + ']';
   if (v && typeof v === 'object') return '{' + Object.keys(v).filter(function (k) { return v[k] !== undefined && v[k] !== null; }).sort().map(function (k) { return JSON.stringify(k) + ':' + nvpStabil_(v[k]); }).join(',') + '}';
@@ -655,7 +655,8 @@ function nvpJagaTutupBuku_(data, currentRaw) {
       if (!o) { if (kena(r[tf])) { n++; return; } hasil.push(r); return; }
       if (!kena(o[tf]) && !kena(r[tf])) { hasil.push(r); return; }
       if (nvpStabil_(o) === nvpStabil_(r)) { hasil.push(r); return; }
-      if (kena(o[tf]) && kena(r[tf]) && bayar.length && tanpa(o, bayar) === tanpa(r, bayar) && !kena(o.paidDate) && !kena(r.paidDate)) { hasil.push(r); return; }
+      var cicilKunci = function (x) { return nvpStabil_((Array.isArray(x.cicilanTalangan) ? x.cicilanTalangan : []).filter(function (c) { return c && kena(c.tgl); })); };   // cicilan di tahun tertutup tidak boleh berubah
+      if (kena(o[tf]) && kena(r[tf]) && bayar.length && tanpa(o, bayar) === tanpa(r, bayar) && !kena(o.paidDate) && !kena(r.paidDate) && cicilKunci(o) === cicilKunci(r)) { hasil.push(r); return; }
       n++; hasil.push(o);
     });
     lama.forEach(function (o) { if (o && o.id && !ada[o.id] && kena(o[tf])) { n++; hasil.push(o); } });
