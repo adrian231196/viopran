@@ -2570,10 +2570,21 @@
         if (!isAPI) { setFormError('Baca gambar membutuhkan server — buka portal dari viopran.com.'); return; }
         setFormError(''); setBacaProses('Menyiapkan gambar…');
         try {
+          // PDF dikirim apa adanya (lebih kecil & lebih cepat dibaca AI daripada diubah jadi gambar); gambar diperkecil dulu
+          const jadiGambar = async (f) => berkasKeGambar(f, { lebar: 1600, maksHalaman: 3, kualitas: 0.8, ambilAwal: true });
+          const pdfAsli = (f) => (/pdf$/i.test(f.type || '') || /\.pdf$/i.test(f.name || '')) && f.size <= 4.5 * 1024 * 1024;
+          const bacaUrl = (f) => new Promise((ok, gagal) => { const fr = new FileReader(); fr.onload = () => ok(String(fr.result).replace(/^data:[^;]*;base64,/, 'data:application/pdf;base64,')); fr.onerror = () => gagal(new Error('File tidak bisa dibaca.')); fr.readAsDataURL(f); });
           let gambar = [];
-          for (const f of daftar) gambar = gambar.concat(await berkasKeGambar(f, { lebar: 1800, maksHalaman: 3, kualitas: 0.85, ambilAwal: true }));
-          setBacaProses('AI sedang membaca rincian pesanan… (±10–40 detik)');
-          const r = await callApi({ action: 'bacaGambar', ...apiCredsRef.current, gambar: gambar.slice(0, 4) });
+          for (const f of daftar) gambar = gambar.concat(pdfAsli(f) ? [await bacaUrl(f)] : await jadiGambar(f));
+          setBacaProses('AI sedang membaca rincian pesanan… (biasanya 5–20 detik)');
+          let r = await callApi({ action: 'bacaGambar', ...apiCredsRef.current, gambar: gambar.slice(0, 4) });
+          if (r && !r.ok && /Gambar tidak valid/.test(r.error || '') && daftar.some(pdfAsli)) {
+            // server lama belum menerima PDF langsung → ubah PDF jadi gambar lalu kirim ulang
+            setBacaProses('Menyiapkan gambar…');
+            gambar = []; for (const f of daftar) gambar = gambar.concat(await jadiGambar(f));
+            setBacaProses('AI sedang membaca rincian pesanan… (biasanya 5–30 detik)');
+            r = await callApi({ action: 'bacaGambar', ...apiCredsRef.current, gambar: gambar.slice(0, 4) });
+          }
           if (!r || !r.ok) throw new Error(r && r.error === 'ACTION_TIDAK_DIKENAL' ? 'Server belum diperbarui. Tempel Api.gs terbaru ke Apps Script (Terapkan → Kelola deployment → pensil → Versi baru).' : r && r.error === 'TIDAK_DIIZINKAN' ? 'Akun ini tidak punya akses menu Invoice.' : ((r && r.error) || 'Gagal membaca gambar.'));
           const h = bacaanKeInvoice(r.data, invoiceForm, !!editingId);
           setBacaHasil({ ...h.ringkas, sebelum: invoiceForm });
