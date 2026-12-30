@@ -223,8 +223,10 @@ function nvpBerkasHapus_(ids) {
 // Gambar hanya dikirim ke Gemini untuk dibaca, tidak disimpan di Drive.
 // ---------------------------------------------------------------------
 // Urutan pilihan model (yang tidak tersedia di akun dilewati tanpa mengirim gambar — daftar model dicek dulu & disimpan 6 jam)
-var NVP_GEMINI_MODELS = ['gemini-flash-latest'];   // lalu model "flash" terbaru yang tersedia di akun (non-lite dulu), terakhir cadangan di bawah
-var NVP_GEMINI_CADANGAN = ['gemini-2.5-flash', 'gemini-flash-lite-latest'];
+// Kuota gratis tiap model terpisah (mis. Flash ±20/hari, Flash-Lite ±500/hari, Gemma ±14.400/hari): bila satu model kuotanya habis (429),
+// model itu dilewati sampai kuotanya pulih dan model berikutnya langsung dicoba.
+var NVP_GEMINI_MODELS = ['gemini-flash-latest'];   // lalu model "flash" terbaru (non-lite), lalu flash-lite, lalu Gemma, terakhir cadangan di bawah
+var NVP_GEMINI_CADANGAN = ['gemini-2.5-flash', 'gemini-flash-lite-latest', 'gemini-2.5-flash-lite', 'gemma-3-27b-it'];
 var NVP_GEMINI_API = 'https://generativelanguage.googleapis.com/v1beta/';
 var NVP_BACA_PROMPT = [
   'Anda membaca tangkapan layar / foto / PDF dokumen pesanan pengadaan (umumnya SIPLah atau e-Katalog) milik penyedia PT Nuri Vira Pratama,',
@@ -273,13 +275,19 @@ function nvpUrutanModel_(key) {
   var props = PropertiesService.getScriptProperties(), cache = nvpCache_();
   var urut = [], tambah = function (m) { if (m && urut.indexOf(m) < 0) urut.push(m); };
   tambah(props.getProperty('NVP_GEMINI_MODEL'));
-  tambah(cache && cache.get('NVP_GEMINI_OK'));
-  NVP_GEMINI_MODELS.forEach(tambah);
   var ada = nvpGeminiTersedia_(key);
-  if (!ada) { NVP_GEMINI_CADANGAN.forEach(tambah); return urut; }
+  if (!ada) { tambah(cache && cache.get('NVP_GEMINI_OK')); NVP_GEMINI_MODELS.forEach(tambah); NVP_GEMINI_CADANGAN.forEach(tambah); return urut; }
+  NVP_GEMINI_MODELS.forEach(tambah);   // model terbaik dulu; yang kuotanya habis dilewati otomatis
   var lite = function (m) { return /lite/i.test(m) ? 1 : 0; };
   ada.filter(function (m) { return /flash/i.test(m) && !/(image|tts|live|audio|embed|exp|preview)/i.test(m); })
     .sort(function (a, b) { return lite(a) - lite(b) || b.localeCompare(a, 'en', { numeric: true }); })
+    .forEach(tambah);
+  NVP_GEMINI_CADANGAN.slice(0, 3).forEach(tambah);
+  // Gemma (kuota gratis paling besar): versi terbaru & ukuran terbesar dulu
+  var ukuran = function (m) { var x = /-e?(\d+)b\b/i.exec(m); return x ? Number(x[1]) - (/-e\d+b/i.test(m) ? 1000 : 0) : 0; };
+  var versi = function (m) { var x = /^gemma-(\d+)/i.exec(m); return x ? Number(x[1]) : 0; };
+  ada.filter(function (m) { return /^gemma-/i.test(m) && !/(embed|tts|audio)/i.test(m); })
+    .sort(function (a, b) { return versi(b) - versi(a) || ukuran(b) - ukuran(a) || a.localeCompare(b); })
     .forEach(tambah);
   NVP_GEMINI_CADANGAN.forEach(tambah);
   var pilihan = props.getProperty('NVP_GEMINI_MODEL');
@@ -291,6 +299,23 @@ function nvpPikirCepat_(model) {
   if (/gemini-2\.5-flash/i.test(model)) return { thinkingBudget: 0 };
   if (/gemini-2\.|gemini-1\./i.test(model) || /pro/i.test(model)) return null;
   return { thinkingLevel: 'low' };
+}
+
+/** Model Gemma: tidak mendukung mode JSON, pengaturan berpikir, maupun PDF (PDF diubah ke gambar oleh portal). */
+function nvpGemma_(model) { return /^gemma-/i.test(model); }
+
+/** Lama (detik) model dilewati setelah kuotanya habis: kuota harian → sampai pulih (tengah malam waktu Pasifik, maks 6 jam disimpan); per menit → sesuai retryDelay. */
+function nvpLamaHabis_(teks) {
+  var t = String(teks || '');
+  if (/PerDay/i.test(t)) {
+    var now = new Date(), bln = now.getUTCMonth();
+    var offset = (bln >= 3 && bln <= 9) ? 7 : 8;   // PDT (Apr–Okt) / PST
+    var pt = new Date(now.getTime() - offset * 3600000);
+    var sisa = 86400 - (pt.getUTCHours() * 3600 + pt.getUTCMinutes() * 60 + pt.getUTCSeconds());
+    return Math.max(60, Math.min(21600, sisa + 60));
+  }
+  var d = /"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"/.exec(t);
+  return Math.max(30, Math.min(3600, d ? Math.ceil(Number(d[1])) + 5 : 60));
 }
 
 function nvpBacaGambar_(gambar) {
@@ -305,12 +330,15 @@ function nvpBacaGambar_(gambar) {
   if (parts.length < 2) throw new Error('Gambar tidak valid. Gunakan JPG, PNG, atau PDF.');
   var cache = nvpCache_();
   var models = nvpUrutanModel_(key);
-  var gagal = [];
+  var gagal = [], habis = 0, perluGambar = false;
+  var adaPdf = parts.some(function (p) { return p.inlineData && p.inlineData.mimeType === 'application/pdf'; });
   for (var i = 0; i < models.length; i++) {
-    var model = models[i];
-    var pikir = cache && cache.get('NVP_GEMINI_TANPA_PIKIR_' + model) ? null : nvpPikirCepat_(model);
+    var model = models[i], gemma = nvpGemma_(model);
+    if (cache && cache.get('NVP_GEMINI_HABIS_' + model)) { habis++; continue; }   // kuota model ini masih habis → lewati tanpa mengirim
+    if (gemma && adaPdf) { perluGambar = true; continue; }
+    var pikir = gemma || (cache && cache.get('NVP_GEMINI_TANPA_PIKIR_' + model)) ? null : nvpPikirCepat_(model);
     for (var coba = 0; coba < 2; coba++) {
-      var gc = { responseMimeType: 'application/json', temperature: 0 };
+      var gc = gemma ? { temperature: 0 } : { responseMimeType: 'application/json', temperature: 0 };
       if (pikir) gc.thinkingConfig = pikir;
       var res = UrlFetchApp.fetch(NVP_GEMINI_API + 'models/' + encodeURIComponent(model) + ':generateContent',
         { method: 'post', contentType: 'application/json', headers: { 'x-goog-api-key': key }, payload: JSON.stringify({ contents: [{ role: 'user', parts: parts }], generationConfig: gc }), muteHttpExceptions: true });
@@ -321,7 +349,10 @@ function nvpBacaGambar_(gambar) {
       }
       break;
     }
-    if (code === 429) throw new Error('Kuota AI Gemini sedang habis. Coba lagi beberapa menit lagi.');
+    if (code === 429) {   // kuota model ini habis → catat & coba model berikutnya (kuota tiap model terpisah)
+      if (cache) cache.put('NVP_GEMINI_HABIS_' + model, '1', nvpLamaHabis_(teks));
+      habis++; continue;
+    }
     if ((code === 400 || code === 401 || code === 403) && /API[ _]?key/i.test(teks)) throw new Error('API key Gemini ditolak (salah atau belum aktif). Periksa NVP_GEMINI_KEY di Properti skrip.');
     if (code !== 200) { gagal.push(model + ' (' + code + ')'); continue; }   // model tidak tersedia → coba model berikutnya
     if (cache) cache.put('NVP_GEMINI_OK', model, 21600);
@@ -331,6 +362,8 @@ function nvpBacaGambar_(gambar) {
     if (!isi) throw new Error('AI tidak bisa membaca gambar ini. Coba gambar yang lebih jelas / tidak terpotong.');
     return nvpRapikanBacaan_(nvpParseJson_(isi));
   }
+  if (perluGambar) throw new Error('Gambar tidak valid untuk model AI cadangan (PDF) — portal akan mengubah PDF menjadi gambar.');
+  if (habis) throw new Error('Kuota AI gratis untuk semua model sudah habis hari ini. Kuota pulih otomatis sekitar pukul 14.00–15.00 WIB. Sementara itu isi invoice secara manual, atau aktifkan penagihan (billing) API key di aistudio.google.com agar kuota jauh lebih besar.');
   throw new Error('Model AI Gemini tidak tersedia' + (gagal.length ? ': ' + gagal.join(', ') : '') + '. Isi Properti skrip NVP_GEMINI_MODEL dengan nama model yang aktif (lihat di aistudio.google.com).');
 }
 function nvpParseJson_(teks) {
