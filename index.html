@@ -641,7 +641,7 @@
     // Jenis transaksi kas di luar invoice & beban
     const JENIS_KAS = {
       modal:               { label: 'Setoran modal pemilik',              arah: 1 },
-      prive:               { label: 'Prive / dividen ke pemilik',         arah: -1 },
+      prive:               { label: 'Prive (pengambilan pemilik)',        arah: -1 },
       pinjaman_masuk:      { label: 'Penerimaan pinjaman',                arah: 1 },
       bayar_pinjaman:      { label: 'Pembayaran pokok pinjaman',          arah: -1 },
       setor_ppn:           { label: 'Setor PPN ke kas negara',            arah: -1 },
@@ -812,6 +812,20 @@
     };
     const expSisaTalangan = (e) => Math.max(0, expTalanganNominal(e) - expKembaliTalangan(e, () => true));
 
+    // DIVIDEN — dibagikan dari laba ditahan (keputusan RUPS) ke pemegang saham.
+    // { id, date (tgl keputusan), tahunBuku, persenLaba, total, ket, penerima: [{ nama, persen, bebasPph, bruto, pph, netto }], bayar: [{ id, tgl, idx, jumlah, akun }], setorPph: { tgl, akun } }
+    // Saat dibagikan: laba ditahan berkurang (bruto), utang dividen (netto) & utang PPh final Ps. 4(2) 10% (dipotong PT). Kas berkurang saat dibayar / PPh disetor.
+    const PPH_DIVIDEN = 0.10;
+    const TGL_RE = /^\d{4}-\d{2}-\d{2}$/;
+    const normalizeDividen = (x) => (Array.isArray(x) ? x : []).filter(d => d && d.id && TGL_RE.test(d.date || '') && Array.isArray(d.penerima)).sort((a, b) => String(b.date).localeCompare(String(a.date)));
+    const divJumlah = (d, f) => (d.penerima || []).reduce((s, p) => s + num(p && p[f]), 0);
+    const divBayar = (d) => (Array.isArray(d.bayar) ? d.bayar : []).filter(b => b && TGL_RE.test(b.tgl || '') && num(b.jumlah) > 0);
+    const divDibayar = (d, idx, cond = () => true) => divBayar(d).filter(b => (idx === null || Number(b.idx) === idx) && cond(maxDate(d.date, b.tgl))).reduce((s, b) => s + num(b.jumlah), 0);
+    const divSetor = (d) => (d.setorPph && TGL_RE.test(d.setorPph.tgl || '')) ? d.setorPph : null;
+    const divPphDisetor = (d, cond = () => true) => divSetor(d) && cond(maxDate(d.date, divSetor(d).tgl)) ? divJumlah(d, 'pph') : 0;
+    const divKeluarKas = (d, akun, cond) => divBayar(d).filter(b => akunAman(b.akun) === akun && cond(maxDate(d.date, b.tgl))).reduce((s, b) => s + num(b.jumlah), 0)
+      + (divSetor(d) && akunAman(divSetor(d).akun) === akun ? divPphDisetor(d, cond) : 0);
+
     function penyusutanKumulatif(asset, sampaiTahun) {
       const k = KELOMPOK_HARTA[asset && asset.kelompok] || KELOMPOK_HARTA.k1;
       const cost = num(asset && asset.cost);
@@ -918,13 +932,14 @@
       const expenses = (db.expenses || []).filter(e => e && e.date);
       const assets = (db.assets || []).filter(a => a && a.date);
       const cashTx = (db.cashTx || []).filter(t => t && t.date && JENIS_KAS[t.type]);
+      const dividen = normalizeDividen(db.dividen);
       const L = normalizeLedger(db.ledger);
       const pakaiStok = stokAktif(db);
       // Bila modul stok dipakai, persediaan awal pembukuan = nilai stok awal
       const O = saldoAwalPembukuan(db);
 
       const years = [];
-      [...invoices, ...expenses, ...assets, ...cashTx].forEach(x => years.push(Number(x.date.substring(0, 4))));
+      [...invoices, ...expenses, ...assets, ...cashTx, ...dividen].forEach(x => years.push(Number(x.date.substring(0, 4))));
       const firstYear = Math.min(Y, ...(years.length ? years : [Y]));
       const inYear = (d, y) => d && Number(d.substring(0, 4)) === y;
 
@@ -988,6 +1003,7 @@
               + (expCicilan(e).length ? expCicilan(e).filter(c => akunAman(c.akun) === akun && sd(maxDate(e.date, c.tgl))).reduce((a, c) => a + num(c.jumlah), 0)
                 : (expAkun(e) === akun && expSisaNominal(e) && sd(e.paidDate ? maxDate(e.date, e.paidDate) : '') ? expSisaNominal(e) : 0)), 0)
           - assets.filter(a => asetAkun(a) === akun && sd(a.date)).reduce((s, a) => s + num(a.cost), 0)
+          - dividen.reduce((s, d) => s + divKeluarKas(d, akun, sd), 0)
           + cashTx.filter(t => sd(t.date)).reduce((s, t) => {
             if (t.type === 'pindah_kas') return s + (txTujuan(t) === akun ? num(t.amount) : txAkun(t) === akun ? -num(t.amount) : 0);
             return s + (txAkun(t) === akun ? JENIS_KAS[t.type].arah * num(t.amount) : 0);
@@ -1035,8 +1051,14 @@
       const saldoLabaAwal = openingAset - openingKewajiban - O.modal;   // saldo penyeimbang
       const priveSebelum = sumTx('prive', d => d && d < `${Y}-01-01`);
       const priveTahunIni = sumTx('prive', d => inYear(d, Y));
-      const saldoLabaAwalTahun = saldoLabaAwal + labaDitahanSebelum - priveSebelum;
-      const saldoLabaAkhir = saldoLabaAwalTahun + lr.labaBersih - priveTahunIni;
+      const dividenSebelum = dividen.filter(d => d.date < `${Y}-01-01`).reduce((s, d) => s + divJumlah(d, 'bruto'), 0);
+      const dividenTahunIni = dividen.filter(d => inYear(d.date, Y)).reduce((s, d) => s + divJumlah(d, 'bruto'), 0);
+      const saldoLabaAwalTahun = saldoLabaAwal + labaDitahanSebelum - priveSebelum - dividenSebelum;
+      const saldoLabaAkhir = saldoLabaAwalTahun + lr.labaBersih - priveTahunIni - dividenTahunIni;
+      // utang dividen ke pemegang saham (netto) & PPh final dividen yang belum disetor
+      const divSdD = dividen.filter(d => upTo(d.date));
+      const utangDividen = divSdD.reduce((s, d) => s + divJumlah(d, 'netto') - divDibayar(d, null, upTo), 0);
+      const utangPPhDividen = divSdD.reduce((s, d) => s + divJumlah(d, 'pph') - divPphDisetor(d, upTo), 0);
 
       const aset = {
         kas, kasTunai, kasBank, piutang, persediaan,
@@ -1046,9 +1068,9 @@
       };
       aset.lancar = aset.kas + aset.piutang + aset.persediaan + aset.ppnLebihBayar + aset.pphLebihBayar;
       aset.total = aset.lancar + aset.asetTetapNeto;
-      const liabilitas = { utangUsaha, utangTalangan, talanganPerPihak, utangPPN: ppnNet > 0 ? ppnNet : 0, utangPPh: pphNet > 0 ? pphNet : 0, pinjaman };
-      liabilitas.total = liabilitas.utangUsaha + liabilitas.utangTalangan + liabilitas.utangPPN + liabilitas.utangPPh + liabilitas.pinjaman;
-      const ekuitas = { modal, saldoLabaAwalTahun, labaTahunBerjalan: lr.labaBersih, priveTahunIni, saldoLabaAkhir };
+      const liabilitas = { utangUsaha, utangTalangan, talanganPerPihak, utangPPN: ppnNet > 0 ? ppnNet : 0, utangPPh: pphNet > 0 ? pphNet : 0, pinjaman, utangDividen, utangPPhDividen };
+      liabilitas.total = liabilitas.utangUsaha + liabilitas.utangTalangan + liabilitas.utangPPN + liabilitas.utangPPh + liabilitas.pinjaman + liabilitas.utangDividen + liabilitas.utangPPhDividen;
+      const ekuitas = { modal, saldoLabaAwalTahun, labaTahunBerjalan: lr.labaBersih, priveTahunIni, dividenTahunIni, saldoLabaAkhir };
       ekuitas.total = modal + saldoLabaAkhir;
       const selisih = aset.total - (liabilitas.total + ekuitas.total);
 
@@ -1068,8 +1090,9 @@
       const pendanaan = {
         modal: txY('modal'), prive: txY('prive'), pinjamanMasuk: txY('pinjaman_masuk'), bayarPinjaman: txY('bayar_pinjaman'),
         kembaliTalangan: expenses.reduce((s, e) => s + (expAdaTalangan(e) ? expKembaliTalangan(e, inY) : 0), 0),
+        dividen: dividen.reduce((s, d) => s + divDibayar(d, null, inY) + divPphDisetor(d, inY), 0),   // dividen dibayar + PPh dividen disetor
       };
-      pendanaan.net = pendanaan.modal - pendanaan.prive + pendanaan.pinjamanMasuk - pendanaan.bayarPinjaman - pendanaan.kembaliTalangan;
+      pendanaan.net = pendanaan.modal - pendanaan.prive + pendanaan.pinjamanMasuk - pendanaan.bayarPinjaman - pendanaan.kembaliTalangan - pendanaan.dividen;
       const kasAwal = kasSampai(`${Y - 1}-12-31`);
       const kasAwalTunai = kasAkunSampai(`${Y - 1}-12-31`, 'tunai'), kasAwalBank = kasAkunSampai(`${Y - 1}-12-31`, 'bank');
       const pindahKas = cashTx.filter(t => t.type === 'pindah_kas' && inY(t.date)).reduce((s, t) => s + num(t.amount), 0);
@@ -1107,7 +1130,7 @@
     // TUTUP BUKU — tahun yang sudah ditutup dikunci (aturan sama dengan nvpJagaTutupBuku_ di Api.gs)
     // =====================================================================
     // Data keuangan per tahun: [kunci, field tanggal, field pelunasan yang masih boleh diisi di tahun berjalan]
-    const KUNCI_TUTUP = [['invoices', 'date', ['paidDate', 'bayarKe']], ['expenses', 'date', ['paidDate', 'akunKas', 'cicilanTalangan']], ['assets', 'date', []], ['cashTx', 'date', []]];
+    const KUNCI_TUTUP = [['invoices', 'date', ['paidDate', 'bayarKe']], ['expenses', 'date', ['paidDate', 'akunKas', 'cicilanTalangan']], ['assets', 'date', []], ['cashTx', 'date', []], ['dividen', 'date', ['bayar', 'setorPph']]];
     const normalizeTutupBuku = (x) => (Array.isArray(x) ? x : []).filter(t => t && /^\d{4}$/.test(String(t.tahun))).sort((a, b) => String(a.tahun).localeCompare(String(b.tahun)));
     // tahun yang tertutup di data lama DAN data baru (tahun yang baru dibuka kembali boleh diubah)
     const tahunTutupBuku = (a, b) => { const sa = new Set(normalizeTutupBuku(a).map(t => String(t.tahun))); return new Set(normalizeTutupBuku(b).map(t => String(t.tahun)).filter(y => sa.has(y))); };
@@ -1131,8 +1154,10 @@
           if (!kena(o[tf]) && !kena(r[tf])) { hasil.push(r); return; }
           if (stabil(o) === stabil(r)) { hasil.push(r); return; }
           // hanya pelunasan yang berubah & pelunasannya bukan di tahun tertutup → boleh (mis. piutang 2026 dilunasi 2027)
-          const cicilKunci = (x) => stabil((Array.isArray(x.cicilanTalangan) ? x.cicilanTalangan : []).filter(c => c && kena(c.tgl)));   // cicilan di tahun tertutup tidak boleh berubah
-          if (kena(o[tf]) && kena(r[tf]) && bayar.length && tanpa(o, bayar) === tanpa(r, bayar) && !kena(o.paidDate) && !kena(r.paidDate) && cicilKunci(o) === cicilKunci(r)) { hasil.push(r); return; }
+          // pelunasan / cicilan / pembayaran dividen yang bertanggal di tahun tertutup tidak boleh berubah
+          const di = (arr) => (Array.isArray(arr) ? arr : []).filter(c => c && kena(c.tgl));
+          const bagianKunci = (x) => stabil({ p: kena(x.paidDate) ? [x.paidDate, x.akunKas || '', x.bayarKe || ''] : '', c: di(x.cicilanTalangan), b: di(x.bayar), s: x.setorPph && kena(x.setorPph.tgl) ? x.setorPph : '' });
+          if (kena(o[tf]) && kena(r[tf]) && bayar.length && tanpa(o, bayar) === tanpa(r, bayar) && bagianKunci(o) === bagianKunci(r)) { hasil.push(r); return; }
           n++; hasil.push(o);
         });
         lama.forEach(o => { if (o && o.id && !ada.has(o.id) && kena(o[tf])) { n++; hasil.push(o); } });   // tidak boleh dihapus
@@ -1172,6 +1197,8 @@
         ['2-103', 'Utang PPN (keluaran − masukan)', 'liabilitas'],
         ['2-104', 'Utang PPh Badan', 'liabilitas'],
         ['2-105', 'Utang pinjaman', 'liabilitas'],
+        ['2-106', 'Utang dividen', 'liabilitas'],
+        ['2-107', 'Utang PPh final dividen (Ps. 4 ayat 2)', 'liabilitas'],
         ['3-101', 'Modal disetor', 'ekuitas'],
         ['3-102', 'Laba ditahan', 'ekuitas'],
         ['3-103', 'Prive / dividen', 'prive'],
@@ -1204,7 +1231,7 @@
       const cashTx = (db.cashTx || []).filter(t => t && t.date && JENIS_KAS[t.type]);
       const L = normalizeLedger(db.ledger), O = saldoAwalPembukuan(db);
       const years = [];
-      [...invoices, ...expenses, ...assets, ...cashTx].forEach(x => years.push(Number(x.date.substring(0, 4))));
+      [...invoices, ...expenses, ...assets, ...cashTx, ...normalizeDividen(db.dividen)].forEach(x => years.push(Number(x.date.substring(0, 4))));
       const firstYear = Math.min(Y, ...(years.length ? years : [Y]));
       const J = [];
       const tambah = (date, ref, ket, baris, urut) => {
@@ -1234,6 +1261,13 @@
         const sisa = utg + tal, pd = expPaidDate(e);
         if (expCicilan(e).length) expCicilan(e).forEach(c => tambah(maxDate(e.date, c.tgl), e.id || 'BEBAN', `Pengembalian dana talangan (sebagian) ke ${namaPihak(e)} — ${ket}`, [['2-102', num(c.jumlah), 0], [kodeKas(akunAman(c.akun)), 0, num(c.jumlah)]], 4));
         else if (sisa && pd) tambah(pd, e.id || 'BEBAN', tal ? `Pengembalian dana talangan ke ${namaPihak(e)} — ${ket}` : `Pelunasan utang — ${ket}`, [[tal ? '2-102' : '2-101', sisa, 0], [kodeKas(expAkun(e)), 0, sisa]], 4);
+      });
+      // dividen: keputusan RUPS → laba ditahan berkurang (lewat akun prive/dividen); dibayar → kas berkurang
+      normalizeDividen(db.dividen).forEach(d => {
+        const br = divJumlah(d, 'bruto'), pph = divJumlah(d, 'pph');
+        tambah(d.date, d.id, `Pembagian dividen${d.tahunBuku ? ' dari laba ' + d.tahunBuku : ''}${d.ket ? ' — ' + d.ket : ''}`, [['3-103', br, 0], ['2-106', 0, br - pph], ['2-107', 0, pph]], 3);
+        divBayar(d).forEach(b => { const p = (d.penerima || [])[Number(b.idx)] || {}; tambah(maxDate(d.date, b.tgl), d.id, `Pembayaran dividen ke ${p.nama || 'pemegang saham'}`, [['2-106', num(b.jumlah), 0], [kodeKas(b.akun), 0, num(b.jumlah)]], 4); });
+        if (divSetor(d) && pph) tambah(maxDate(d.date, divSetor(d).tgl), d.id, 'Setor PPh final Ps. 4(2) atas dividen', [['2-107', pph, 0], [kodeKas(divSetor(d).akun), 0, pph]], 4);
       });
       // aset tetap
       assets.forEach(a => tambah(a.date, a.id || 'ASET', `Pembelian aset tetap — ${a.name || ''}`, [['1-201', num(a.cost), 0], [kodeKas(asetAkun(a)), 0, num(a.cost)]], 3));
@@ -2011,6 +2045,10 @@
       const [stok, setStok] = useState(() => normalizeStok(null));
       const [hargaPaten, setHargaPaten] = useState([]);
       const [tutupBuku, setTutupBuku] = useState([]);   // [{ tahun, ditutupPada, oleh, ringkasan, ... }]
+      const [dividen, setDividen] = useState([]);       // pembagian dividen ke pemegang saham
+      const [divForm, setDivForm] = useState(null);
+      const [divBayarForm, setDivBayarForm] = useState({ tgl: todayStr(), akun: 'bank', jumlah: {} });
+      const [divPesan, setDivPesan] = useState('');
       const [tutupForm, setTutupForm] = useState(null);
       const [kunciPesan, setKunciPesan] = useState('');
       const [patenForm, setPatenForm] = useState(null);
@@ -2080,15 +2118,16 @@
       const prevYearStr = (new Date().getFullYear() - 1).toString();
 
       // --- PERHITUNGAN LAPORAN (mesin pembukuan, per tahun buku) ---
-      const ledgerResult = useMemo(() => computeLedger({ invoices, expenses, assets, cashTx, ledger, stok }, lapYear), [invoices, expenses, assets, cashTx, ledger, stok, lapYear]);
+      const ledgerResult = useMemo(() => computeLedger({ invoices, expenses, assets, cashTx, ledger, stok, dividen }, lapYear), [invoices, expenses, assets, cashTx, ledger, stok, dividen, lapYear]);
 
       const availableYears = useMemo(() => {
         const years = new Set([currentYearStr, lapYear]);
         const tambahThn = (d) => { if (/^\d{4}/.test(String(d || ''))) years.add(String(d).substring(0, 4)); };
         [...(invoices||[]), ...(expenses||[]), ...(assets||[]), ...(cashTx||[])].forEach(x => { tambahThn(x?.date); tambahThn(x?.paidDate); (Array.isArray(x?.cicilanTalangan) ? x.cicilanTalangan : []).forEach(c => tambahThn(c && c.tgl)); });
         normalizeTutupBuku(tutupBuku).forEach(t => years.add(String(Number(t.tahun) + 1)));   // setelah tutup buku, tahun berikutnya langsung bisa dilihat (saldo awal terbawa)
+        normalizeDividen(dividen).forEach(d => { tambahThn(d.date); divBayar(d).forEach(b => tambahThn(b.tgl)); if (divSetor(d)) tambahThn(divSetor(d).tgl); });
         return Array.from(years).sort((a, b) => parseInt(b) - parseInt(a));
-      }, [invoices, expenses, assets, cashTx, tutupBuku, currentYearStr, lapYear]);
+      }, [invoices, expenses, assets, cashTx, tutupBuku, dividen, currentYearStr, lapYear]);
 
       // Grafik: penjualan bersih (DPP, tanpa PPN) per bulan — tahun laporan vs tahun sebelumnya
       const monthlyRevenueData = useMemo(() => {
@@ -2133,12 +2172,13 @@
         setStok(normalizeStok(data.stok));
         setHargaPaten(normalizeHargaPaten(data.hargaPaten));
         setTutupBuku(normalizeTutupBuku(data.tutupBuku));
+        setDividen(normalizeDividen(data.dividen));
       };
 
       // Bentuk data yang disimpan (urutan kunci tetap, agar perbandingan "ada perubahan" akurat)
       const normalizeDb = (data) => {
         const arr = (x) => Array.isArray(x) ? x : [];
-        return { penawaran: arr(data.penawaran), invoices: arr(data.invoices), expenses: arr(data.expenses), suratJalan: arr(data.suratJalan), kwitansi: arr(data.kwitansi), bast: arr(data.bast), spj: arr(data.spj), kopSurat: arr(data.kopSurat), assets: arr(data.assets), cashTx: arr(data.cashTx), ledger: normalizeLedger(data.ledger), stok: normalizeStok(data.stok), hargaPaten: normalizeHargaPaten(data.hargaPaten), tutupBuku: normalizeTutupBuku(data.tutupBuku) };
+        return { penawaran: arr(data.penawaran), invoices: arr(data.invoices), expenses: arr(data.expenses), suratJalan: arr(data.suratJalan), kwitansi: arr(data.kwitansi), bast: arr(data.bast), spj: arr(data.spj), kopSurat: arr(data.kopSurat), assets: arr(data.assets), cashTx: arr(data.cashTx), ledger: normalizeLedger(data.ledger), stok: normalizeStok(data.stok), hargaPaten: normalizeHargaPaten(data.hargaPaten), tutupBuku: normalizeTutupBuku(data.tutupBuku), dividen: normalizeDividen(data.dividen) };
       };
 
       // --- API (GitHub Pages -> Google Apps Script Web App) ---
@@ -2279,7 +2319,7 @@
 
       useEffect(() => {
         if (!isDataLoaded || !saveAllowedRef.current) return;
-        const dataToSave = { penawaran, invoices, expenses, suratJalan, kwitansi, bast, spj, kopSurat, assets, cashTx, ledger, stok, hargaPaten, tutupBuku };
+        const dataToSave = { penawaran, invoices, expenses, suratJalan, kwitansi, bast, spj, kopSurat, assets, cashTx, ledger, stok, hargaPaten, tutupBuku, dividen };
         dataTerkiniRef.current = dataToSave;
         if (isAPI && JSON.stringify(dataToSave) === lastSavedRef.current) { setIsSyncing(false); return; } // tidak ada perubahan
         setIsSyncing(true);
@@ -2297,7 +2337,7 @@
           }
         }, 1500);
         return () => clearTimeout(timeoutId);
-      }, [penawaran, invoices, expenses, suratJalan, kwitansi, bast, spj, kopSurat, assets, cashTx, ledger, stok, hargaPaten, tutupBuku, isDataLoaded]);
+      }, [penawaran, invoices, expenses, suratJalan, kwitansi, bast, spj, kopSurat, assets, cashTx, ledger, stok, hargaPaten, tutupBuku, dividen, isDataLoaded]);
 
       const handleDownloadPDF = () => {
         const element = document.getElementById('print-container');
@@ -2488,7 +2528,7 @@
       const handleLogout = async () => {
         if (isAPI && apiCredsRef.current) {
           // Simpan dulu perubahan yang belum terkirim, baru kosongkan data dari memori browser.
-          const pending = { penawaran, invoices, expenses, suratJalan, kwitansi, bast, spj, kopSurat, assets, cashTx, ledger, stok, hargaPaten, tutupBuku };
+          const pending = { penawaran, invoices, expenses, suratJalan, kwitansi, bast, spj, kopSurat, assets, cashTx, ledger, stok, hargaPaten, tutupBuku, dividen };
           if (saveAllowedRef.current && JSON.stringify(pending) !== lastSavedRef.current) {
             const ok = await saveToServer(pending);
             if (!ok && !authFailedRef.current) return; // tetap login agar data tidak hilang
@@ -2497,7 +2537,7 @@
           apiCredsRef.current = null;
           lastSavedRef.current = null;
           setPenawaran([]); setInvoices([]); setExpenses([]); setSuratJalan([]); setKwitansi([]); setBast([]); setBastForm(null); setSpj([]); setKopSurat([]); setSpjForm(null);
-          setAssets([]); setCashTx([]); setLedger(normalizeLedger(null)); setStok(normalizeStok(null)); setHargaPaten([]); setPatenForm(null); setTutupBuku([]); setTutupForm(null); setKunciPesan('');
+          setAssets([]); setCashTx([]); setLedger(normalizeLedger(null)); setStok(normalizeStok(null)); setHargaPaten([]); setPatenForm(null); setTutupBuku([]); setTutupForm(null); setKunciPesan(''); setDividen([]); setDivForm(null);
           setActiveTab('dashboard');
         }
         setActiveTab('dashboard');
@@ -3002,7 +3042,7 @@
         handleBackup('sebelum-pulihkan'); // cadangan otomatis data saat ini
         setPenawaran(arr(d.penawaran)); setInvoices(arr(d.invoices)); setExpenses(arr(d.expenses));
         setSuratJalan(arr(d.suratJalan)); setKwitansi(arr(d.kwitansi)); setBast(arr(d.bast)); setSpj(arr(d.spj)); setKopSurat(arr(d.kopSurat));
-        setAssets(arr(d.assets)); setCashTx(arr(d.cashTx)); setLedger(normalizeLedger(d.ledger)); setStok(normalizeStok(d.stok)); if (Array.isArray(d.hargaPaten)) setHargaPaten(normalizeHargaPaten(d.hargaPaten)); if (Array.isArray(d.tutupBuku)) setTutupBuku(normalizeTutupBuku(d.tutupBuku));
+        setAssets(arr(d.assets)); setCashTx(arr(d.cashTx)); setLedger(normalizeLedger(d.ledger)); setStok(normalizeStok(d.stok)); if (Array.isArray(d.hargaPaten)) setHargaPaten(normalizeHargaPaten(d.hargaPaten)); if (Array.isArray(d.tutupBuku)) setTutupBuku(normalizeTutupBuku(d.tutupBuku)); if (Array.isArray(d.dividen)) setDividen(normalizeDividen(d.dividen));
         saveAllowedRef.current = true;
         setLoadError('');
         setRestorePreview(null);
@@ -3133,7 +3173,7 @@
           ))}
         </table>
       );
-      const dbKeuangan = () => ({ invoices, expenses, assets, cashTx, ledger, stok });
+      const dbKeuangan = () => ({ invoices, expenses, assets, cashTx, ledger, stok, dividen });
 
       // --- Tutup buku tahunan ---
       const tahunTutup = new Set(normalizeTutupBuku(tutupBuku).map(t => String(t.tahun)));
@@ -3185,6 +3225,77 @@
         setPrintData({ type: 'lapkeu', item: { ...ringkasan, tutup: rec }, part: 'tutupbuku' });
       };
       const cetakTutupBuku = (rec, unduh) => setPrintData({ type: 'lapkeu', item: { ...rec.ringkasan, tutup: rec }, part: 'tutupbuku', autoDownload: !!unduh });
+      // --- Pembagian dividen ke pemegang saham (persentase diisi manual setiap pembagian) ---
+      const DIV_KOSONG = () => ({ nama: '', persen: '', bebasPph: false });
+      const bukaDividen = () => {
+        const tutupAkhir = normalizeTutupBuku(tutupBuku).slice(-1)[0];
+        setDivPesan('');
+        setDivForm({ date: todayStr(), tahunBuku: tutupAkhir ? String(tutupAkhir.tahun) : String(Number(lapYear) - 1), persenLaba: '', total: '', ket: '', penerima: [DIV_KOSONG(), DIV_KOSONG(), DIV_KOSONG()] });
+      };
+      // rincian per pemegang saham dari isian form (pembulatan: sisa rupiah ke baris terakhir yang terisi)
+      const hitungDividen = (f) => {
+        const total = Math.round(rp(f.total));
+        const aktif = f.penerima.map((p, i) => ({ ...p, i, persenN: Number(String(p.persen).replace(',', '.')) || 0 })).filter(p => p.persenN > 0 || String(p.nama || '').trim());
+        let terpakai = 0;
+        const rows = aktif.map((p, k) => {
+          const bruto = k === aktif.length - 1 ? total - terpakai : Math.round(total * p.persenN / 100);
+          terpakai += bruto;
+          const pph = p.bebasPph ? 0 : Math.round(bruto * PPH_DIVIDEN);
+          return { i: p.i, nama: String(p.nama || '').trim().slice(0, 80), persen: p.persenN, bebasPph: !!p.bebasPph, bruto, pph, netto: bruto - pph };
+        });
+        const sumPersen = Math.round(aktif.reduce((a, p) => a + p.persenN, 0) * 100) / 100;
+        return { total, rows, sumPersen };
+      };
+      const ruangDividen = (f) => {
+        const yK = Number(String(f.date || todayStr()).slice(0, 4)), yB = Number(f.tahunBuku);
+        const db = dbKeuangan(), RK = computeLedger(db, yK), RB = computeLedger(db, yB);
+        const tersedia = RK.ekuitas.saldoLabaAwalTahun + (yB === yK ? RK.lr.labaBersih : 0) - RK.ekuitas.dividenTahunIni - RK.ekuitas.priveTahunIni;
+        return { labaBersih: RB.lr.labaBersih, tersedia };
+      };
+      const simpanDividen = () => {
+        const f = divForm;
+        if (!TGL_RE.test(f.date || '')) { setDivPesan('Isi tanggal keputusan pembagian dividen (RUPS).'); return; }
+        if (kunciTgl(f.date)) { setDivPesan(pesanTahunTutup(f.date)); return; }
+        const H = hitungDividen(f), ruang = ruangDividen(f);
+        if (!(H.total > 0)) { setDivPesan('Isi persentase laba bersih yang dibagikan atau total dividen.'); return; }
+        if (!H.rows.length) { setDivPesan('Isi pemegang saham penerima dividen.'); return; }
+        if (H.rows.some(r => !r.nama)) { setDivPesan('Isi nama setiap pemegang saham yang mendapat bagian.'); return; }
+        if (Math.abs(H.sumPersen - 100) > 0.01) { setDivPesan(`Jumlah persentase pemegang saham harus 100% (sekarang ${H.sumPersen.toLocaleString('id-ID')}%).`); return; }
+        if (H.total > Math.round(ruang.tersedia)) { setDivPesan(`Total dividen ${formatIDR(H.total)} melebihi laba ditahan yang tersedia (${formatIDR(Math.max(0, ruang.tersedia))}). Dividen hanya boleh dibagikan dari saldo laba positif.`); return; }
+        const rec = { id: `DIV-${Date.now().toString(36).toUpperCase()}`, date: f.date, tahunBuku: String(f.tahunBuku), persenLaba: Number(String(f.persenLaba).replace(',', '.')) || 0, total: H.total, ket: String(f.ket || '').trim().slice(0, 120), penerima: H.rows.map(({ i, ...r }) => r), bayar: [], setorPph: null, oleh: currentUser?.username || '' };
+        setDividen(d => normalizeDividen([rec, ...normalizeDividen(d)]));
+        setDivForm(null); setDivPesan('');
+      };
+      const ubahDividen = (id, fn) => setDividen(ds => normalizeDividen(ds).map(d => d.id === id ? fn(d) : d));
+      const bayarDividen = (d, idx, jumlah) => {
+        const { tgl, akun } = divBayarForm, n = Math.round(rp(jumlah));
+        const sisa = num(d.penerima[idx].netto) - divDibayar(d, idx);
+        if (!TGL_RE.test(tgl || '')) { setDivPesan('Isi tanggal pembayaran dividen.'); return; }
+        if (kunciTgl(tgl)) { setDivPesan(pesanTahunTutup(tgl)); return; }
+        if (tgl < d.date) { setDivPesan('Tanggal pembayaran tidak boleh sebelum tanggal keputusan dividen.'); return; }
+        if (!(n > 0)) { setDivPesan('Isi jumlah dividen yang dibayar.'); return; }
+        if (n > sisa + 0.5) { setDivPesan(`Jumlah melebihi sisa dividen ${d.penerima[idx].nama} (${formatIDR(sisa)}).`); return; }
+        ubahDividen(d.id, x => ({ ...x, bayar: [...divBayar(x), { id: `DB-${Date.now().toString(36).toUpperCase()}`, tgl, idx, jumlah: n, akun: akunAman(akun) }] }));
+        setDivBayarForm(f => ({ ...f, jumlah: { ...f.jumlah, [`${d.id}-${idx}`]: '' } })); setDivPesan('');
+      };
+      const batalBayarDividen = (d, b) => {
+        if (kunciTgl(b.tgl)) { setDivPesan(pesanTahunTutup(b.tgl)); return; }
+        if (!window.confirm(`Batalkan pembayaran dividen tanggal ${b.tgl} (${formatIDR(b.jumlah)})?`)) return;
+        ubahDividen(d.id, x => ({ ...x, bayar: divBayar(x).filter(y => y.id !== b.id) }));
+      };
+      const setorPphDividen = (d, batal) => {
+        if (batal) { if (kunciTgl(divSetor(d).tgl)) { setDivPesan(pesanTahunTutup(divSetor(d).tgl)); return; } ubahDividen(d.id, x => ({ ...x, setorPph: null })); return; }
+        const { tgl, akun } = divBayarForm;
+        if (!TGL_RE.test(tgl || '') || tgl < d.date) { setDivPesan('Tanggal setor PPh tidak boleh kosong atau sebelum tanggal keputusan dividen.'); return; }
+        if (kunciTgl(tgl)) { setDivPesan(pesanTahunTutup(tgl)); return; }
+        ubahDividen(d.id, x => ({ ...x, setorPph: { tgl, akun: akunAman(akun) } })); setDivPesan('');
+      };
+      const hapusDividen = (d) => {
+        if (kunciTgl(d.date)) { setDivPesan(pesanTahunTutup(d.date)); return; }
+        if (divBayar(d).length || divSetor(d)) { setDivPesan('Batalkan dulu pembayaran & setoran PPh dividen ini sebelum menghapusnya.'); return; }
+        if (!window.confirm(`Hapus pembagian dividen tanggal ${d.date} (${formatIDR(divJumlah(d, 'bruto'))})?`)) return;
+        setDividen(ds => normalizeDividen(ds).filter(x => x.id !== d.id));
+      };
       const bukaKembaliTutup = (rec) => {
         const akhir = normalizeTutupBuku(tutupBuku).slice(-1)[0];
         if (!akhir || String(akhir.tahun) !== String(rec.tahun)) { setKunciPesan(`Buka kembali tahun ${normalizeTutupBuku(tutupBuku).slice(-1)[0]?.tahun} lebih dulu (tahun tutup buku terakhir).`); return; }
@@ -3687,12 +3798,15 @@
                       {row('Utang PPN', Lb.utangPPN, { indent: true })}
                       {row('Utang PPh Badan', Lb.utangPPh, { indent: true })}
                       {row('Utang pinjaman', Lb.pinjaman, { indent: true })}
+                      {(Lb.utangDividen || 0) > 0 && row('Utang dividen', Lb.utangDividen, { indent: true })}
+                      {(Lb.utangPPhDividen || 0) > 0 && row('Utang PPh final dividen (Ps. 4 ayat 2)', Lb.utangPPhDividen, { indent: true })}
                       {row('Jumlah liabilitas', Lb.total, { total: true })}
                       {head('Ekuitas')}
                       {row('Modal disetor', E.modal, { indent: true })}
                       {row('Laba ditahan (s.d. tahun lalu)', E.saldoLabaAwalTahun, { indent: true })}
                       {row('Laba tahun berjalan', E.labaTahunBerjalan, { indent: true })}
-                      {row('Prive / dividen', E.priveTahunIni, { indent: true, neg: true })}
+                      {row('Prive', E.priveTahunIni, { indent: true, neg: true })}
+                      {(E.dividenTahunIni || 0) > 0 && row('Dividen dibagikan', E.dividenTahunIni, { indent: true, neg: true })}
                       {row('Jumlah ekuitas', E.total, { total: true })}
                       {row('JUMLAH LIABILITAS & EKUITAS', Lb.total + E.total, { grand: true })}
                     </tbody></table>
@@ -3719,7 +3833,8 @@
                     {Pd.pinjamanMasuk > 0 && row('Penerimaan pinjaman', Pd.pinjamanMasuk, { indent: true })}
                     {Pd.bayarPinjaman > 0 && row('Pembayaran pokok pinjaman', Pd.bayarPinjaman, { indent: true, neg: true })}
                     {Pd.kembaliTalangan > 0 && row('Pengembalian dana talangan pihak ketiga', Pd.kembaliTalangan, { indent: true, neg: true })}
-                    {Pd.prive > 0 && row('Prive / dividen', Pd.prive, { indent: true, neg: true })}
+                    {Pd.prive > 0 && row('Prive', Pd.prive, { indent: true, neg: true })}
+                    {(Pd.dividen || 0) > 0 && row('Pembayaran dividen (termasuk PPh dividen disetor)', Pd.dividen, { indent: true, neg: true })}
                     {row('Kas bersih dari aktivitas pendanaan', Pd.net, { total: true })}
                     {row('Kenaikan (penurunan) kas & bank', AK.kenaikan, { total: true })}
                     {row('Kas & bank awal tahun', AK.kasAwal, { indent: true })}
@@ -3738,7 +3853,8 @@
                       <tr><td className={td}>Saldo 1 Januari {R.year}</td><td className={tdr}>{uang(R.modalAwal)}</td><td className={tdr}>{uang(E.saldoLabaAwalTahun)}</td><td className={tdr}>{uang(R.modalAwal + E.saldoLabaAwalTahun)}</td></tr>
                       <tr><td className={td}>Setoran modal tahun berjalan</td><td className={tdr}>{uang(R.setoranModal)}</td><td className={tdr}>—</td><td className={tdr}>{uang(R.setoranModal)}</td></tr>
                       <tr><td className={td}>Laba (rugi) tahun berjalan</td><td className={tdr}>—</td><td className={tdr}>{uang(E.labaTahunBerjalan)}</td><td className={tdr}>{uang(E.labaTahunBerjalan)}</td></tr>
-                      <tr><td className={td}>Prive / pembagian dividen</td><td className={tdr}>—</td><td className={tdr}>{paren(E.priveTahunIni)}</td><td className={tdr}>{paren(E.priveTahunIni)}</td></tr>
+                      <tr><td className={td}>Prive</td><td className={tdr}>—</td><td className={tdr}>{paren(E.priveTahunIni)}</td><td className={tdr}>{paren(E.priveTahunIni)}</td></tr>
+                      <tr><td className={td}>Dividen dibagikan kepada pemegang saham</td><td className={tdr}>—</td><td className={tdr}>{paren(E.dividenTahunIni)}</td><td className={tdr}>{paren(E.dividenTahunIni)}</td></tr>
                       <tr className="font-black bg-slate-50"><td className={td}>Saldo 31 Desember {R.year}</td><td className={tdr}>{uang(E.modal)}</td><td className={tdr}>{uang(E.saldoLabaAkhir)}</td><td className={tdr}>{uang(E.total)}</td></tr>
                     </tbody></table>
                 </>)}
@@ -3754,9 +3870,9 @@
                   <div><p className="font-black">4. Piutang usaha</p><p>Tagihan invoice yang belum dilunasi per 31 Desember {R.year}: {formatIDR(A.piutang)}{R.piutangAkhir ? ` (${R.piutangAkhir} invoice)` : ''}. Seluruh piutang dinilai dapat ditagih; tidak dibentuk cadangan kerugian piutang.</p></div>
                   <div><p className="font-black">5. Persediaan</p><p>Persediaan bahan & barang per 31 Desember {R.year}: {formatIDR(A.persediaan)}.</p></div>
                   <div><p className="font-black">6. Aset tetap</p><p>Harga perolehan {formatIDR(A.hargaPerolehan)}, akumulasi penyusutan {formatIDR(A.akumulasi)}, nilai buku {formatIDR(A.asetTetapNeto)}. Beban penyusutan tahun {R.year}: {formatIDR(lr.penyusutan)} (rincian pada Lampiran 9).</p></div>
-                  <div><p className="font-black">7. Liabilitas</p><p>Utang usaha {formatIDR(Lb.utangUsaha)}{Lb.utangTalangan > 0 ? `; utang dana talangan pihak ketiga ${formatIDR(Lb.utangTalangan)}` : ''}; utang PPN {formatIDR(Lb.utangPPN)}; utang PPh Badan {formatIDR(Lb.utangPPh)}; utang pinjaman {formatIDR(Lb.pinjaman)}.</p></div>
+                  <div><p className="font-black">7. Liabilitas</p><p>Utang usaha {formatIDR(Lb.utangUsaha)}{Lb.utangTalangan > 0 ? `; utang dana talangan pihak ketiga ${formatIDR(Lb.utangTalangan)}` : ''}; utang PPN {formatIDR(Lb.utangPPN)}; utang PPh Badan {formatIDR(Lb.utangPPh)}; utang pinjaman {formatIDR(Lb.pinjaman)}{(Lb.utangDividen || 0) > 0 ? `; utang dividen kepada pemegang saham ${formatIDR(Lb.utangDividen)}` : ''}{(Lb.utangPPhDividen || 0) > 0 ? `; utang PPh final dividen ${formatIDR(Lb.utangPPhDividen)}` : ''}.</p></div>
                   <div><p className="font-black">8. Pajak penghasilan</p><p>Penghasilan neto fiskal {formatIDR(lr.penghasilanNetoFiskal)}, PPh Badan terutang {formatIDR(R.spt.pph)}, kredit pajak PPh 22/23 {formatIDR(R.spt.kredit)}, angsuran PPh 25 {formatIDR(R.spt.angsuran)}; PPh {R.spt.kurangBayar < 0 ? 'lebih' : 'kurang'} bayar {formatIDR(Math.abs(R.spt.kurangBayar))}.{R.spt.bebanPajakLaporan !== R.spt.pph ? ` Beban pajak pada laba rugi (${formatIDR(R.spt.bebanPajakLaporan)}) berbeda karena kompensasi kerugian / skema pajak.` : ''}</p></div>
-                  <div><p className="font-black">9. Ekuitas dan laba ditahan</p><p>Modal disetor {formatIDR(E.modal)}. Laba ditahan s.d. 31 Desember {R.year - 1} {formatIDR(E.saldoLabaAwalTahun)} ditambah laba bersih tahun {R.year} {formatIDR(E.labaTahunBerjalan)}{E.priveTahunIni > 0 ? ` dikurangi prive/dividen ${formatIDR(E.priveTahunIni)}` : ''} menjadi laba ditahan per 31 Desember {R.year} {formatIDR(E.saldoLabaAkhir)}, yang menjadi saldo awal tahun {R.year + 1}.{Lb.utangTalangan > 0 ? ` Utang dana talangan pihak ketiga yang belum dikembalikan sebesar ${formatIDR(Lb.utangTalangan)} dibawa sebagai liabilitas ke tahun ${R.year + 1}.` : ''}</p></div>
+                  <div><p className="font-black">9. Ekuitas dan laba ditahan</p><p>Modal disetor {formatIDR(E.modal)}. Laba ditahan s.d. 31 Desember {R.year - 1} {formatIDR(E.saldoLabaAwalTahun)} ditambah laba bersih tahun {R.year} {formatIDR(E.labaTahunBerjalan)}{E.priveTahunIni > 0 ? ` dikurangi prive ${formatIDR(E.priveTahunIni)}` : ''}{(E.dividenTahunIni || 0) > 0 ? ` dikurangi dividen yang dibagikan ${formatIDR(E.dividenTahunIni)}` : ''} menjadi laba ditahan per 31 Desember {R.year} {formatIDR(E.saldoLabaAkhir)}, yang menjadi saldo awal tahun {R.year + 1}.{Lb.utangTalangan > 0 ? ` Utang dana talangan pihak ketiga yang belum dikembalikan sebesar ${formatIDR(Lb.utangTalangan)} dibawa sebagai liabilitas ke tahun ${R.year + 1}.` : ''}</p></div>
                 </div>)}
                 {tampil('bukubesar') && (() => {
                   const bb = bukuBesar(dbKeuangan(), R.year);
@@ -3816,7 +3932,7 @@
                   const tot = l1.reduce((a, r) => [a[0] + r[1], a[1] + r[2], a[2] + r[3], a[3] + r[4], a[4] + r[5]], [0, 0, 0, 0, 0]);
                   const fiskal = (r) => r[1] - r[4] + r[5];
                   const aktiva = [['Kas tunai', A.kasTunai], ['Kas di bank', A.kasBank], ['Piutang usaha', A.piutang], ['Persediaan', A.persediaan], ['PPN lebih bayar', A.ppnLebihBayar], ['PPh lebih bayar', A.pphLebihBayar], ['Aset tetap — harga perolehan', A.hargaPerolehan], ['Akumulasi penyusutan', -A.akumulasi]];
-                  const pasiva = [['Utang usaha', Lb.utangUsaha], ['Utang dana talangan pihak ketiga', Lb.utangTalangan], ['Utang PPN', Lb.utangPPN], ['Utang PPh Badan', Lb.utangPPh], ['Utang pinjaman', Lb.pinjaman], ['Modal disetor', E.modal], ['Laba ditahan (termasuk laba tahun berjalan)', E.saldoLabaAkhir]];
+                  const pasiva = [['Utang usaha', Lb.utangUsaha], ['Utang dana talangan pihak ketiga', Lb.utangTalangan], ['Utang PPN', Lb.utangPPN], ['Utang PPh Badan', Lb.utangPPh], ['Utang pinjaman', Lb.pinjaman], ...((Lb.utangDividen || 0) + (Lb.utangPPhDividen || 0) > 0 ? [['Utang dividen & PPh dividen', (Lb.utangDividen || 0) + (Lb.utangPPhDividen || 0)]] : []), ['Modal disetor', E.modal], ['Laba ditahan (termasuk laba tahun berjalan)', E.saldoLabaAkhir]];
                   const susut = R.penyusutan || [];
                   return (<>
                   {halaman('SPT TAHUNAN PPh BADAN — INDUK', <>
@@ -5636,12 +5752,15 @@
                     {lrRow('Utang PPN', Lb.utangPPN, { indent: true })}
                     {lrRow('Utang PPh Badan', Lb.utangPPh, { indent: true })}
                     {lrRow('Utang pinjaman', Lb.pinjaman, { indent: true })}
+                    {(Lb.utangDividen || 0) > 0 && lrRow('Utang dividen', Lb.utangDividen, { indent: true, note: 'dividen yang belum ditransfer ke pemegang saham' })}
+                    {(Lb.utangPPhDividen || 0) > 0 && lrRow('Utang PPh final dividen (Ps. 4 ayat 2)', Lb.utangPPhDividen, { indent: true, note: 'dipotong dari dividen, belum disetor' })}
                     {lrRow('Jumlah liabilitas', Lb.total, { total: true })}
                     {lrHead('Ekuitas')}
                     {lrRow('Modal disetor', E.modal, { indent: true })}
                     {lrRow('Laba ditahan (s.d. tahun lalu)', E.saldoLabaAwalTahun, { indent: true, note: 'laba bersih tahun-tahun sebelumnya yang tidak dibagikan' })}
                     {lrRow('Laba (rugi) tahun berjalan', E.labaTahunBerjalan, { indent: true })}
-                    {lrRow('Prive / dividen', E.priveTahunIni, { indent: true, neg: true })}
+                    {lrRow('Prive', E.priveTahunIni, { indent: true, neg: true })}
+                    {(E.dividenTahunIni || 0) > 0 && lrRow('Dividen dibagikan', E.dividenTahunIni, { indent: true, neg: true, note: 'lihat Data Keuangan → Pembagian dividen' })}
                     {lrRow('Jumlah ekuitas', E.total, { total: true })}
                     {lrRow('JUMLAH LIABILITAS & EKUITAS', Lb.total + E.total, { grand: true })}
                   </tbody></table></div>
@@ -5676,7 +5795,8 @@
                     {Pd.pinjamanMasuk > 0 && lrRow('Penerimaan pinjaman', Pd.pinjamanMasuk, { indent: true })}
                     {Pd.bayarPinjaman > 0 && lrRow('Pembayaran pokok pinjaman', Pd.bayarPinjaman, { indent: true, neg: true })}
                     {Pd.kembaliTalangan > 0 && lrRow('Pengembalian dana talangan pihak ketiga', Pd.kembaliTalangan, { indent: true, neg: true })}
-                    {Pd.prive > 0 && lrRow('Prive / dividen', Pd.prive, { indent: true, neg: true })}
+                    {Pd.prive > 0 && lrRow('Prive', Pd.prive, { indent: true, neg: true })}
+                    {(Pd.dividen || 0) > 0 && lrRow('Pembayaran dividen (termasuk PPh dividen disetor)', Pd.dividen, { indent: true, neg: true })}
                     {lrRow('Kas bersih dari aktivitas pendanaan', Pd.net, { total: true })}
                     {lrRow('Kenaikan (penurunan) kas & bank', AK.kenaikan, { total: true })}
                     {lrRow('Kas & bank awal tahun', AK.kasAwal, { indent: true })}
@@ -5943,9 +6063,102 @@
                     </table>
                   </div>
                 </div>
+                {isAdmin && renderDividen()}
               </div>
             )}
             {tutupForm && isAdmin && renderTutupModal()}
+          </div>
+        );
+      };
+
+      const renderDividen = () => {
+        const box = 'bg-white rounded-2xl border border-slate-200 shadow-sm';
+        const cls = 'w-full bg-white border border-slate-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-emerald-400';
+        const daftar = normalizeDividen(dividen);
+        const f = divForm;
+        const H = f ? hitungDividen(f) : null, ruang = f ? ruangDividen(f) : null;
+        const setPersenLaba = (v) => { const pct = Number(String(v).replace(',', '.')) || 0; setDivForm({ ...f, persenLaba: v, total: ruang && ruang.labaBersih > 0 && pct > 0 ? String(Math.round(ruang.labaBersih * pct / 100)) : f.total }); };
+        const setTotal = (v) => setDivForm({ ...f, total: v, persenLaba: ruang && ruang.labaBersih > 0 && rp(v) > 0 ? String(Math.round(rp(v) / ruang.labaBersih * 10000) / 100) : '' });
+        const setP = (i, k, v) => setDivForm({ ...f, penerima: f.penerima.map((p, j) => j === i ? { ...p, [k]: v } : p) });
+        const namaLama = [...new Set(daftar.flatMap(d => (d.penerima || []).map(p => p.nama)).filter(Boolean))];
+        return (
+          <div className={`${box} p-6`} data-testid="panel-dividen">
+            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+              <div>
+                <h3 className="text-lg font-black text-slate-900">6. Pembagian dividen pemegang saham</h3>
+                <p className="text-sm text-slate-500 mt-1 max-w-3xl">Dividen dibagikan dari <b>laba ditahan</b> sesuai keputusan RUPS. Tentukan berapa persen laba bersih yang dibagikan, lalu persentase untuk tiap pemegang saham. PT memotong <b>PPh final 10%</b> (Pasal 4 ayat 2) dari dividen orang pribadi, kecuali dibebaskan (diinvestasikan kembali di Indonesia / penerima badan dalam negeri). Dividen yang belum ditransfer tercatat sebagai <b>utang dividen</b>.</p>
+              </div>
+              {!f && <button onClick={bukaDividen} className="px-4 py-2 rounded-lg text-sm font-bold bg-emerald-600 text-white flex items-center gap-2 shrink-0"><IconPlus size={16}/> Bagikan dividen</button>}
+            </div>
+            {f && <div className="mt-4 border border-emerald-200 bg-emerald-50/40 rounded-2xl p-4 space-y-4">
+              <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                <label className="block"><span className="block text-xs font-bold text-slate-600 mb-1">Tanggal keputusan (RUPS)</span><input type="date" aria-label="Tanggal keputusan dividen" value={f.date} onChange={(e) => setDivForm({ ...f, date: e.target.value })} className={cls} /></label>
+                <label className="block"><span className="block text-xs font-bold text-slate-600 mb-1">Dari laba tahun buku</span><select aria-label="Tahun buku laba" value={f.tahunBuku} onChange={(e) => setDivForm({ ...f, tahunBuku: e.target.value })} className={cls}>{[...new Set([...availableYears, f.tahunBuku])].sort((a, b) => b - a).map(y => <option key={y} value={y}>{y}</option>)}</select></label>
+                <label className="block"><span className="block text-xs font-bold text-slate-600 mb-1">% laba bersih dibagikan</span><input type="number" min="0" max="100" step="0.01" aria-label="Persen laba bersih dibagikan" value={f.persenLaba} onChange={(e) => setPersenLaba(e.target.value)} className={cls + ' tabular-nums'} placeholder="mis. 40" /></label>
+                <label className="block"><span className="block text-xs font-bold text-slate-600 mb-1">Total dividen (Rp)</span><input type="number" min="0" aria-label="Total dividen" value={f.total} onChange={(e) => setTotal(e.target.value)} className={cls + ' tabular-nums'} /></label>
+              </div>
+              <div className="grid sm:grid-cols-3 gap-3 text-sm">
+                <div className="bg-white border border-slate-200 rounded-xl p-3"><span className="block text-[11px] font-bold text-slate-500 uppercase">Laba bersih {f.tahunBuku}</span><b className="tabular-nums">{ruang.labaBersih < 0 ? paren(ruang.labaBersih) : formatIDR(ruang.labaBersih)}</b></div>
+                <div className="bg-white border border-slate-200 rounded-xl p-3"><span className="block text-[11px] font-bold text-slate-500 uppercase">Laba ditahan tersedia per {f.date || '—'}</span><b className="tabular-nums" data-testid="div-tersedia">{ruang.tersedia < 0 ? paren(ruang.tersedia) : formatIDR(ruang.tersedia)}</b></div>
+                <div className="bg-white border border-slate-200 rounded-xl p-3"><span className="block text-[11px] font-bold text-slate-500 uppercase">Dividen dibagikan</span><b className="tabular-nums text-emerald-700">{formatIDR(H.total)}</b>{ruang.labaBersih > 0 && H.total > 0 && <span className="text-xs text-slate-500"> · {(Math.round(H.total / ruang.labaBersih * 10000) / 100).toLocaleString('id-ID')}% laba bersih</span>}</div>
+              </div>
+              <div className="overflow-x-auto"><table className="w-full text-sm min-w-[760px]">
+                <thead><tr className="text-left text-[11px] uppercase tracking-wider text-slate-500 border-b border-slate-200"><th className="py-2 w-8">#</th><th>Nama pemegang saham</th><th className="w-28">Bagian (%)</th><th className="w-40">Bebas PPh</th><th className="text-right">Dividen bruto</th><th className="text-right">PPh 10%</th><th className="text-right">Diterima (netto)</th></tr></thead>
+                <tbody className="divide-y divide-slate-100">
+                  {f.penerima.map((p, i) => { const r = H.rows.find(x => x.i === i) || null; return (
+                    <tr key={i}>
+                      <td className="py-2 font-bold text-slate-400">{i + 1}</td>
+                      <td className="pr-2"><input list="daftarPemegangSaham" aria-label={`Nama pemegang saham ${i + 1}`} value={p.nama} onChange={(e) => setP(i, 'nama', e.target.value)} className={cls} placeholder="Nama" /></td>
+                      <td className="pr-2"><input type="number" min="0" max="100" step="0.01" aria-label={`Persen pemegang saham ${i + 1}`} value={p.persen} onChange={(e) => setP(i, 'persen', e.target.value)} className={cls + ' tabular-nums'} /></td>
+                      <td><label className="flex items-center gap-2 text-xs text-slate-600"><input type="checkbox" aria-label={`Bebas PPh pemegang saham ${i + 1}`} checked={!!p.bebasPph} onChange={(e) => setP(i, 'bebasPph', e.target.checked)} /> diinvestasikan kembali / badan</label></td>
+                      <td className="text-right tabular-nums">{r ? formatIDR(r.bruto) : '—'}</td><td className="text-right tabular-nums text-rose-600">{r ? (r.pph ? paren(r.pph) : formatIDR(0)) : '—'}</td><td className="text-right tabular-nums font-bold">{r ? formatIDR(r.netto) : '—'}</td>
+                    </tr>); })}
+                  <tr className="font-black border-t border-slate-300"><td></td><td className="py-2">Jumlah</td><td className={`tabular-nums ${Math.abs(H.sumPersen - 100) > 0.01 ? 'text-rose-600' : 'text-emerald-700'}`} data-testid="div-sum-persen">{H.sumPersen.toLocaleString('id-ID')}%</td><td></td>
+                    <td className="text-right tabular-nums">{formatIDR(H.rows.reduce((a, r) => a + r.bruto, 0))}</td><td className="text-right tabular-nums text-rose-600">{paren(H.rows.reduce((a, r) => a + r.pph, 0))}</td><td className="text-right tabular-nums">{formatIDR(H.rows.reduce((a, r) => a + r.netto, 0))}</td></tr>
+                </tbody></table></div>
+              <datalist id="daftarPemegangSaham">{namaLama.map(n => <option key={n} value={n} />)}</datalist>
+              <label className="block"><span className="block text-xs font-bold text-slate-600 mb-1">Keterangan (mis. No. akta / risalah RUPS)</span><input aria-label="Keterangan dividen" value={f.ket} onChange={(e) => setDivForm({ ...f, ket: e.target.value })} className={cls} /></label>
+              {divPesan && <p className="text-sm font-semibold text-rose-600" role="alert">{divPesan}</p>}
+              <div className="flex flex-wrap justify-end gap-2">
+                <button onClick={() => { setDivForm(null); setDivPesan(''); }} className="px-4 py-2 font-bold text-slate-600 rounded-xl">Batal</button>
+                <button onClick={simpanDividen} className="px-5 py-2 bg-emerald-600 text-white font-bold rounded-xl shadow-md">Simpan pembagian dividen</button>
+              </div>
+            </div>}
+            {daftar.length > 0 && <>
+              <div className="flex flex-wrap items-center gap-2 mt-5 text-sm">
+                <label className="font-semibold text-slate-600" htmlFor="tglBayarDiv">Tanggal bayar / setor:</label><input id="tglBayarDiv" type="date" value={divBayarForm.tgl} onChange={(e) => setDivBayarForm({ ...divBayarForm, tgl: e.target.value })} className="bg-white border border-slate-200 rounded-lg px-3 py-1.5 text-sm" />
+                <label className="font-semibold text-slate-600 ml-2" htmlFor="kasBayarDiv">dari:</label><select id="kasBayarDiv" value={divBayarForm.akun} onChange={(e) => setDivBayarForm({ ...divBayarForm, akun: e.target.value })} className="bg-white border border-slate-200 rounded-lg px-3 py-1.5 text-sm font-semibold">{Object.entries(AKUN_KAS).map(([k]) => <option key={k} value={k}>{namaKas(k)}</option>)}</select>
+              </div>
+              {!f && divPesan && <p className="mt-2 text-sm font-semibold text-rose-600" role="alert">{divPesan}</p>}
+              <div className="mt-3 space-y-4">
+                {daftar.map(d => { const pph = divJumlah(d, 'pph'), kunci = kunciTgl(d.date); return (
+                  <div key={d.id} className="border border-slate-200 rounded-xl p-4" data-testid={`dividen-${d.id}`}>
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div><b className="text-slate-900">Dividen {d.date}</b><span className="text-xs text-slate-500 ml-2">dari laba {d.tahunBuku}{d.persenLaba ? ` · ${Number(d.persenLaba).toLocaleString('id-ID')}% laba bersih` : ''}{d.ket ? ` · ${d.ket}` : ''}</span></div>
+                      <div className="flex items-center gap-3"><b className="tabular-nums text-emerald-700">{formatIDR(divJumlah(d, 'bruto'))}</b>{!kunci && <button onClick={() => hapusDividen(d)} className="p-1.5 text-slate-400 hover:text-red-600" aria-label={`Hapus dividen ${d.date}`}><IconTrash2 size={16}/></button>}</div>
+                    </div>
+                    <div className="overflow-x-auto mt-2"><table className="w-full text-sm min-w-[720px]">
+                      <thead><tr className="text-left text-[11px] uppercase tracking-wider text-slate-500 border-b border-slate-200"><th className="py-1.5">Pemegang saham</th><th className="text-right">%</th><th className="text-right">Bruto</th><th className="text-right">PPh</th><th className="text-right">Netto</th><th className="text-right">Sudah dibayar</th><th className="text-right">Sisa (utang)</th><th></th></tr></thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {d.penerima.map((p, i) => { const sudah = divDibayar(d, i), sisa = num(p.netto) - sudah, kk = `${d.id}-${i}`; return (
+                          <tr key={i}>
+                            <td className="py-2 font-semibold">{p.nama}{p.bebasPph && <span className="ml-1 text-[10px] font-bold text-sky-700 bg-sky-50 border border-sky-100 rounded px-1">bebas PPh</span>}</td>
+                            <td className="text-right tabular-nums">{Number(p.persen).toLocaleString('id-ID')}%</td><td className="text-right tabular-nums">{formatIDR(p.bruto)}</td><td className="text-right tabular-nums text-rose-600">{num(p.pph) ? paren(p.pph) : formatIDR(0)}</td><td className="text-right tabular-nums font-bold">{formatIDR(p.netto)}</td>
+                            <td className="text-right tabular-nums">{formatIDR(sudah)}</td><td className={`text-right tabular-nums font-bold ${sisa > 0 ? 'text-amber-700' : 'text-emerald-700'}`}>{sisa > 0 ? formatIDR(sisa) : 'Lunas'}</td>
+                            <td className="text-right whitespace-nowrap pl-2">{sisa > 0 && <span className="inline-flex gap-1"><input type="number" min="0" aria-label={`Jumlah bayar dividen ${p.nama}`} placeholder={String(sisa)} value={divBayarForm.jumlah[kk] ?? ''} onChange={(e) => setDivBayarForm({ ...divBayarForm, jumlah: { ...divBayarForm.jumlah, [kk]: e.target.value } })} className="w-28 bg-white border border-slate-200 rounded-lg px-2 py-1 text-xs tabular-nums" />
+                              <button onClick={() => bayarDividen(d, i, divBayarForm.jumlah[kk] || sisa)} className="px-2.5 py-1 rounded-lg text-xs font-bold bg-emerald-600 text-white">Bayar</button></span>}</td>
+                          </tr>); })}
+                      </tbody></table></div>
+                    {divBayar(d).length > 0 && <div className="mt-2 text-[11px] text-slate-500"><span className="font-bold">Riwayat pembayaran:</span>{divBayar(d).map(b => (
+                      <span key={b.id} className="inline-flex items-center gap-1 ml-2 bg-emerald-50 border border-emerald-100 rounded-md px-2 py-0.5">{b.tgl} · {(d.penerima[Number(b.idx)] || {}).nama} · <b className="tabular-nums text-slate-700">{formatIDR(b.jumlah)}</b> · {AKUN_KAS[akunAman(b.akun)].label}{!kunciTgl(b.tgl) && <button onClick={() => batalBayarDividen(d, b)} className="ml-1 text-rose-600 font-bold" aria-label={`Batalkan pembayaran dividen ${b.tgl}`}>×</button>}</span>))}</div>}
+                    {pph > 0 && <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+                      <span className="font-semibold text-slate-600">PPh final dividen (Ps. 4 ayat 2) {formatIDR(pph)}:</span>
+                      {divSetor(d) ? <><span className="font-bold text-emerald-700">disetor {divSetor(d).tgl} dari {AKUN_KAS[akunAman(divSetor(d).akun)].label}</span>{!kunciTgl(divSetor(d).tgl) && <button onClick={() => setorPphDividen(d, true)} className="text-rose-600 font-bold" aria-label="Batalkan setor PPh dividen">×</button>}</>
+                        : <><span className="font-bold text-amber-700">belum disetor (utang PPh)</span><button onClick={() => setorPphDividen(d)} className="px-2.5 py-1 rounded-lg font-bold border border-amber-300 text-amber-800 bg-amber-50">Catat setor PPh</button></>}
+                    </div>}
+                  </div>); })}
+              </div>
+            </>}
           </div>
         );
       };
@@ -5992,13 +6205,13 @@
                 <div className="grid sm:grid-cols-2 gap-4">
                   <div className="bg-emerald-50/60 border border-emerald-200 rounded-xl p-4" data-testid="tutup-laba-ditahan">
                     <p className="font-black text-slate-800 mb-1">Laba ditahan (ekuitas)</p>
-                    {baris(`Laba ditahan s.d. 31 Des ${Y - 1}`, S.ekuitas.saldoLabaAwalTahun)}{baris(`Laba bersih ${Y}`, S.lr.labaBersih)}{S.ekuitas.priveTahunIni > 0 && baris('Prive / dividen dibagikan', -S.ekuitas.priveTahunIni)}{baris(`Laba ditahan per 1 Jan ${Y + 1}`, S.ekuitas.saldoLabaAkhir, true)}
+                    {baris(`Laba ditahan s.d. 31 Des ${Y - 1}`, S.ekuitas.saldoLabaAwalTahun)}{baris(`Laba bersih ${Y}`, S.lr.labaBersih)}{S.ekuitas.priveTahunIni > 0 && baris('Prive', -S.ekuitas.priveTahunIni)}{(S.ekuitas.dividenTahunIni || 0) > 0 && baris('Dividen dibagikan', -S.ekuitas.dividenTahunIni)}{baris(`Laba ditahan per 1 Jan ${Y + 1}`, S.ekuitas.saldoLabaAkhir, true)}
                     <p className="text-[11px] text-slate-500 mt-2">Laba bersih {Y} dipindahkan ke <b>Laba ditahan</b> di bagian Ekuitas neraca; di tahun {Y + 1} laba berjalan mulai dari nol.</p>
                   </div>
                   <div className="bg-violet-50/60 border border-violet-200 rounded-xl p-4" data-testid="tutup-utang-dibawa">
                     <p className="font-black text-slate-800 mb-1">Utang dibawa ke {Y + 1}</p>
                     {baris('Utang dana talangan', S.liabilitas.utangTalangan)}{(S.liabilitas.talanganPerPihak || []).filter(t => t.sisa > 0).map(t => <div key={t.nama} className="flex justify-between gap-3 text-xs text-slate-500 pl-3"><span>{t.nama}</span><span className="tabular-nums">{formatIDR(t.sisa)}</span></div>)}
-                    {baris('Utang usaha (pemasok)', S.liabilitas.utangUsaha)}{baris('Utang pajak (PPN + PPh)', S.liabilitas.utangPPN + S.liabilitas.utangPPh)}{baris('Utang pinjaman', S.liabilitas.pinjaman)}{baris('Jumlah liabilitas', S.liabilitas.total, true)}
+                    {baris('Utang usaha (pemasok)', S.liabilitas.utangUsaha)}{baris('Utang pajak (PPN + PPh)', S.liabilitas.utangPPN + S.liabilitas.utangPPh)}{baris('Utang pinjaman', S.liabilitas.pinjaman)}{((S.liabilitas.utangDividen || 0) + (S.liabilitas.utangPPhDividen || 0)) > 0 && baris('Utang dividen + PPh dividen', (S.liabilitas.utangDividen || 0) + (S.liabilitas.utangPPhDividen || 0))}{baris('Jumlah liabilitas', S.liabilitas.total, true)}
                     <p className="text-[11px] text-slate-500 mt-2">Dana talangan yang baru dikembalikan sebagian tetap tercatat sisanya sebagai utang dan bisa dilunasi di tahun {Y + 1}.</p>
                   </div>
                   <div className="bg-slate-50 border border-slate-200 rounded-xl p-4">
