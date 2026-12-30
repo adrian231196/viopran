@@ -610,7 +610,8 @@
 
     const pad2 = (n) => String(n).padStart(2, '0');
     const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`; };
-    const paren = (v) => `(${formatIDR(Math.abs(v || 0))})`;
+    // Angka pengurang / minus ditulis dengan tanda minus (bukan dalam kurung)
+    const paren = (v) => Math.abs(num(v)) < 0.5 ? formatIDR(0) : `-${formatIDR(Math.abs(num(v)))}`;
     const BULAN = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
 
     // =====================================================================
@@ -801,6 +802,15 @@
     // porsi dana talangan (utang ke pihak ketiga) dan utang pemasok; keduanya dibayar kemudian (paidDate) dari kas e.akunKas
     const expTalanganNominal = (e) => expIsTalangan(e) ? expGross(e) : expIsCampuran(e) ? expGross(e) - expKasLangsung(e) : 0;
     const expSisaNominal = (e) => (expIsUtang(e) ? expGross(e) : 0) + expTalanganNominal(e);
+    // Pengembalian dana talangan bertahap (dicicil): e.cicilanTalangan = [{ id, tgl, jumlah, akun }].
+    // Data lama: e.paidDate = seluruh talangan dikembalikan sekaligus pada tanggal itu.
+    const expCicilan = (e) => (expAdaTalangan(e) && !e.paidDate && Array.isArray(e.cicilanTalangan)) ? e.cicilanTalangan.filter(c => c && /^\d{4}-\d{2}-\d{2}$/.test(c.tgl || '') && num(c.jumlah) > 0) : [];
+    const expKembaliTalangan = (e, cond) => {
+      const n = expTalanganNominal(e); if (!n) return 0;
+      if (e.paidDate) return cond(maxDate(e.date, e.paidDate)) ? n : 0;
+      return expCicilan(e).filter(c => cond(maxDate(e.date, c.tgl))).reduce((s, c) => s + num(c.jumlah), 0);
+    };
+    const expSisaTalangan = (e) => Math.max(0, expTalanganNominal(e) - expKembaliTalangan(e, () => true));
 
     function penyusutanKumulatif(asset, sampaiTahun) {
       const k = KELOMPOK_HARTA[asset && asset.kelompok] || KELOMPOK_HARTA.k1;
@@ -975,7 +985,8 @@
         return (akun === 'tunai' ? O.kasTunai : O.kas)
           + invoices.filter(i => invAkun(i) === akun && sd(invPaidDate(i))).reduce((s, i) => s + invDiterima(i), 0)
           - expenses.reduce((s, e) => s + (expAkunLangsung(e) === akun && sd(e.date) ? expKasLangsung(e) : 0)
-              + (expAkun(e) === akun && expSisaNominal(e) && sd(e.paidDate ? maxDate(e.date, e.paidDate) : '') ? expSisaNominal(e) : 0), 0)
+              + (expCicilan(e).length ? expCicilan(e).filter(c => akunAman(c.akun) === akun && sd(maxDate(e.date, c.tgl))).reduce((a, c) => a + num(c.jumlah), 0)
+                : (expAkun(e) === akun && expSisaNominal(e) && sd(e.paidDate ? maxDate(e.date, e.paidDate) : '') ? expSisaNominal(e) : 0)), 0)
           - assets.filter(a => asetAkun(a) === akun && sd(a.date)).reduce((s, a) => s + num(a.cost), 0)
           + cashTx.filter(t => sd(t.date)).reduce((s, t) => {
             if (t.type === 'pindah_kas') return s + (txTujuan(t) === akun ? num(t.amount) : txAkun(t) === akun ? -num(t.amount) : 0);
@@ -1002,7 +1013,8 @@
         const k = namaPihak(e); const t = talanganMap[k] = talanganMap[k] || { nama: k, total: 0, kembali: 0, sisa: 0, jumlah: 0 };
         const n = expTalanganNominal(e);
         t.total += n; t.jumlah += 1;
-        if (upTo(expPaidDate(e))) t.kembali += n; else t.sisa += n;
+        const kb = expKembaliTalangan(e, upTo);   // bisa dikembalikan sebagian; sisanya tetap utang & terbawa ke tahun berikutnya
+        t.kembali += kb; t.sisa += n - kb;
       });
       const talanganPerPihak = Object.values(talanganMap).sort((a, b) => b.sisa - a.sisa || b.total - a.total);
       const utangTalangan = talanganPerPihak.reduce((s, t) => s + t.sisa, 0);
@@ -1055,7 +1067,7 @@
       investasi.net = -investasi.asetTetap;
       const pendanaan = {
         modal: txY('modal'), prive: txY('prive'), pinjamanMasuk: txY('pinjaman_masuk'), bayarPinjaman: txY('bayar_pinjaman'),
-        kembaliTalangan: expenses.filter(e => expAdaTalangan(e) && inY(expPaidDate(e))).reduce((s, e) => s + expTalanganNominal(e), 0),
+        kembaliTalangan: expenses.reduce((s, e) => s + (expAdaTalangan(e) ? expKembaliTalangan(e, inY) : 0), 0),
       };
       pendanaan.net = pendanaan.modal - pendanaan.prive + pendanaan.pinjamanMasuk - pendanaan.bayarPinjaman - pendanaan.kembaliTalangan;
       const kasAwal = kasSampai(`${Y - 1}-12-31`);
@@ -1095,7 +1107,7 @@
     // TUTUP BUKU — tahun yang sudah ditutup dikunci (aturan sama dengan nvpJagaTutupBuku_ di Api.gs)
     // =====================================================================
     // Data keuangan per tahun: [kunci, field tanggal, field pelunasan yang masih boleh diisi di tahun berjalan]
-    const KUNCI_TUTUP = [['invoices', 'date', ['paidDate', 'bayarKe']], ['expenses', 'date', ['paidDate', 'akunKas']], ['assets', 'date', []], ['cashTx', 'date', []]];
+    const KUNCI_TUTUP = [['invoices', 'date', ['paidDate', 'bayarKe']], ['expenses', 'date', ['paidDate', 'akunKas', 'cicilanTalangan']], ['assets', 'date', []], ['cashTx', 'date', []]];
     const normalizeTutupBuku = (x) => (Array.isArray(x) ? x : []).filter(t => t && /^\d{4}$/.test(String(t.tahun))).sort((a, b) => String(a.tahun).localeCompare(String(b.tahun)));
     // tahun yang tertutup di data lama DAN data baru (tahun yang baru dibuka kembali boleh diubah)
     const tahunTutupBuku = (a, b) => { const sa = new Set(normalizeTutupBuku(a).map(t => String(t.tahun))); return new Set(normalizeTutupBuku(b).map(t => String(t.tahun)).filter(y => sa.has(y))); };
@@ -1119,7 +1131,8 @@
           if (!kena(o[tf]) && !kena(r[tf])) { hasil.push(r); return; }
           if (stabil(o) === stabil(r)) { hasil.push(r); return; }
           // hanya pelunasan yang berubah & pelunasannya bukan di tahun tertutup → boleh (mis. piutang 2026 dilunasi 2027)
-          if (kena(o[tf]) && kena(r[tf]) && bayar.length && tanpa(o, bayar) === tanpa(r, bayar) && !kena(o.paidDate) && !kena(r.paidDate)) { hasil.push(r); return; }
+          const cicilKunci = (x) => stabil((Array.isArray(x.cicilanTalangan) ? x.cicilanTalangan : []).filter(c => c && kena(c.tgl)));   // cicilan di tahun tertutup tidak boleh berubah
+          if (kena(o[tf]) && kena(r[tf]) && bayar.length && tanpa(o, bayar) === tanpa(r, bayar) && !kena(o.paidDate) && !kena(r.paidDate) && cicilKunci(o) === cicilKunci(r)) { hasil.push(r); return; }
           n++; hasil.push(o);
         });
         lama.forEach(o => { if (o && o.id && !ada.has(o.id) && kena(o[tf])) { n++; hasil.push(o); } });   // tidak boleh dihapus
@@ -1160,7 +1173,7 @@
         ['2-104', 'Utang PPh Badan', 'liabilitas'],
         ['2-105', 'Utang pinjaman', 'liabilitas'],
         ['3-101', 'Modal disetor', 'ekuitas'],
-        ['3-102', 'Saldo laba', 'ekuitas'],
+        ['3-102', 'Laba ditahan', 'ekuitas'],
         ['3-103', 'Prive / dividen', 'prive'],
         ['4-101', 'Penjualan kena PPN', 'pendapatan'],
         ['4-102', 'Penjualan tidak dipungut PPN', 'pendapatan'],
@@ -1219,7 +1232,8 @@
         tambah(e.date, e.id || 'BEBAN', ketL, [[akunBeban(e), num(e.amount), 0], ['2-103', num(e.ppnMasukan), 0],
           kasL ? [kodeKas(expAkunLangsung(e)), 0, kasL] : null, utg ? ['2-101', 0, utg] : null, tal ? ['2-102', 0, tal] : null], 3);
         const sisa = utg + tal, pd = expPaidDate(e);
-        if (sisa && pd) tambah(pd, e.id || 'BEBAN', tal ? `Pengembalian dana talangan ke ${namaPihak(e)} — ${ket}` : `Pelunasan utang — ${ket}`, [[tal ? '2-102' : '2-101', sisa, 0], [kodeKas(expAkun(e)), 0, sisa]], 4);
+        if (expCicilan(e).length) expCicilan(e).forEach(c => tambah(maxDate(e.date, c.tgl), e.id || 'BEBAN', `Pengembalian dana talangan (sebagian) ke ${namaPihak(e)} — ${ket}`, [['2-102', num(c.jumlah), 0], [kodeKas(akunAman(c.akun)), 0, num(c.jumlah)]], 4));
+        else if (sisa && pd) tambah(pd, e.id || 'BEBAN', tal ? `Pengembalian dana talangan ke ${namaPihak(e)} — ${ket}` : `Pelunasan utang — ${ket}`, [[tal ? '2-102' : '2-101', sisa, 0], [kodeKas(expAkun(e)), 0, sisa]], 4);
       });
       // aset tetap
       assets.forEach(a => tambah(a.date, a.id || 'ASET', `Pembelian aset tetap — ${a.name || ''}`, [['1-201', num(a.cost), 0], [kodeKas(asetAkun(a)), 0, num(a.cost)]], 3));
@@ -2010,6 +2024,8 @@
       const [bbBulan, setBbBulan] = useState('all');
       const [expFilter, setExpFilter] = useState({ year: 'all', category: 'all', jenis: 'all' });
       const [tglKembali, setTglKembali] = useState(todayStr());
+      const [jumlahKembali, setJumlahKembali] = useState({});   // { namaPihak: jumlah yang akan dikembalikan }
+      const [talanganPesan, setTalanganPesan] = useState('');
       const [kasKembali, setKasKembali] = useState('bank');
       // Kelola pengguna (admin) & ganti password (semua akun)
       const [userList, setUserList] = useState(null);
@@ -2068,9 +2084,11 @@
 
       const availableYears = useMemo(() => {
         const years = new Set([currentYearStr, lapYear]);
-        [...(invoices||[]), ...(expenses||[]), ...(assets||[]), ...(cashTx||[])].forEach(x => { if (x?.date) years.add(x.date.substring(0, 4)); });
+        const tambahThn = (d) => { if (/^\d{4}/.test(String(d || ''))) years.add(String(d).substring(0, 4)); };
+        [...(invoices||[]), ...(expenses||[]), ...(assets||[]), ...(cashTx||[])].forEach(x => { tambahThn(x?.date); tambahThn(x?.paidDate); (Array.isArray(x?.cicilanTalangan) ? x.cicilanTalangan : []).forEach(c => tambahThn(c && c.tgl)); });
+        normalizeTutupBuku(tutupBuku).forEach(t => years.add(String(Number(t.tahun) + 1)));   // setelah tutup buku, tahun berikutnya langsung bisa dilihat (saldo awal terbawa)
         return Array.from(years).sort((a, b) => parseInt(b) - parseInt(a));
-      }, [invoices, expenses, assets, cashTx, currentYearStr, lapYear]);
+      }, [invoices, expenses, assets, cashTx, tutupBuku, currentYearStr, lapYear]);
 
       // Grafik: penjualan bersih (DPP, tanpa PPN) per bulan — tahun laporan vs tahun sebelumnya
       const monthlyRevenueData = useMemo(() => {
@@ -2830,6 +2848,13 @@
         if (status === 'campuran' && !(rp(expenseForm.bayarKas) > 0 && rp(expenseForm.bayarKas) < totalBayar)) { setFormError(`Isi nominal dari kas: lebih dari 0 dan kurang dari total ${formatIDR(totalBayar)}. Jika seluruhnya dari kas, pilih "Lunas".`); return; }
         if (adaTalangan && !String(expenseForm.talanganDari || '').trim()) { setFormError('Isi nama pihak ketiga yang menalangi pembayaran.'); return; }
         if (belumDariKas && expenseForm.paidDate && expenseForm.paidDate < expenseForm.date) { setFormError(status === 'talangan' ? 'Tanggal pengembalian tidak boleh sebelum tanggal beban.' : 'Tanggal pelunasan tidak boleh sebelum tanggal beban.'); return; }
+        const asalCicil = editingId ? expCicilan({ ...((expenses || []).find(e => e?.id === editingId) || {}), paidDate: '' }) : [];
+        if (asalCicil.length) {
+          const sudah = asalCicil.reduce((a, c) => a + num(c.jumlah), 0);
+          const talBaru = status === 'talangan' ? totalBayar : status === 'campuran' ? totalBayar - rp(expenseForm.bayarKas) : 0;
+          if (!adaTalangan || expenseForm.paidDate) { setFormError(`Dana talangan ini sudah dikembalikan sebagian (${formatIDR(sudah)}). Catat pengembalian berikutnya di panel "Dana talangan pihak ketiga", bukan di sini.`); return; }
+          if (talBaru < sudah) { setFormError(`Nominal talangan tidak boleh lebih kecil dari yang sudah dikembalikan (${formatIDR(sudah)}).`); return; }
+        }
         const completeItem = { ...expenseForm, amount: rp(expenseForm.amount), ppnMasukan: rp(expenseForm.ppnMasukan), paymentStatus: status, paidDate: belumDariKas ? (expenseForm.paidDate || '') : '',
           talanganDari: adaTalangan ? String(expenseForm.talanganDari).trim().slice(0, 80) : '', akunKas: akunAman(expenseForm.akunKas),
           stokItem: kStok, stokQty: kStok ? num(expenseForm.stokQty) : 0, bayarKas: status === 'campuran' ? rp(expenseForm.bayarKas) : 0, akunKasLangsung: status === 'campuran' ? akunAman(expenseForm.akunKasLangsung) : '', nonDeductible: !!expenseForm.nonDeductible };
@@ -2868,6 +2893,30 @@
       const kembalikanTalangan = (ids, tgl, akun) => {
         if (!tgl) return;
         setExpenses(sortByDateDesc((expenses || []).map(e => e && ids.includes(e.id) ? { ...e, paidDate: maxDate(e.date, tgl), akunKas: akunAman(akun) } : e)));
+      };
+      // Pengembalian dana talangan dengan JUMLAH tertentu (boleh sebagian). Dibagikan ke catatan talangan tertua lebih dulu.
+      // Sisa yang belum dikembalikan tetap menjadi utang dana talangan dan otomatis terbawa ke tahun berikutnya.
+      const bayarTalangan = (ids, jumlah, tgl, akun) => {
+        const n = rp(jumlah);
+        if (!tgl) { setTalanganPesan('Isi tanggal pengembalian.'); return false; }
+        if (kunciTgl(tgl)) { setTalanganPesan(pesanTahunTutup(tgl)); return false; }
+        const daftar = (expenses || []).filter(e => e && ids.includes(e.id) && !e.paidDate && expSisaTalangan(e) > 0).sort((a, b) => String(a.date).localeCompare(String(b.date)));
+        const sisaTotal = daftar.reduce((a, e) => a + expSisaTalangan(e), 0);
+        if (!(n > 0)) { setTalanganPesan('Isi jumlah yang dikembalikan.'); return false; }
+        if (n > sisaTotal + 0.5) { setTalanganPesan(`Jumlah melebihi sisa dana talangan (${formatIDR(sisaTotal)}).`); return false; }
+        if (daftar.length && tgl < daftar[0].date) { setTalanganPesan('Tanggal pengembalian tidak boleh sebelum tanggal dana talangan.'); return false; }
+        const bayarId = `KT-${Date.now().toString(36).toUpperCase()}`;
+        let sisa = n; const tambahan = {};
+        daftar.forEach(e => { if (sisa <= 0 || tgl < e.date) return; const x = Math.min(sisa, expSisaTalangan(e)); if (x > 0) { tambahan[e.id] = x; sisa -= x; } });
+        if (sisa > 0.5) { setTalanganPesan('Sebagian dana talangan bertanggal setelah tanggal pengembalian — ubah tanggalnya.'); return false; }
+        setExpenses(sortByDateDesc((expenses || []).map(e => e && tambahan[e.id] ? { ...e, cicilanTalangan: [...(Array.isArray(e.cicilanTalangan) ? e.cicilanTalangan : []), { id: bayarId, tgl, jumlah: tambahan[e.id], akun: akunAman(akun) }] } : e)));
+        setTalanganPesan('');
+        return true;
+      };
+      const batalBayarTalangan = (bayarId, tgl) => {
+        if (kunciTgl(tgl)) { setTalanganPesan(pesanTahunTutup(tgl)); return; }
+        if (!window.confirm(`Batalkan pengembalian dana talangan tanggal ${tgl}?`)) return;
+        setExpenses(sortByDateDesc((expenses || []).map(e => e && Array.isArray(e.cicilanTalangan) && e.cicilanTalangan.some(c => c && c.id === bayarId) ? { ...e, cicilanTalangan: e.cicilanTalangan.filter(c => !(c && c.id === bayarId)) } : e)));
       };
       const setClosingInventory = (y, v) => setLedger(l => {
         const ci = { ...l.closingInventory };
@@ -3641,7 +3690,7 @@
                       {row('Jumlah liabilitas', Lb.total, { total: true })}
                       {head('Ekuitas')}
                       {row('Modal disetor', E.modal, { indent: true })}
-                      {row('Saldo laba awal tahun', E.saldoLabaAwalTahun, { indent: true })}
+                      {row('Laba ditahan (s.d. tahun lalu)', E.saldoLabaAwalTahun, { indent: true })}
                       {row('Laba tahun berjalan', E.labaTahunBerjalan, { indent: true })}
                       {row('Prive / dividen', E.priveTahunIni, { indent: true, neg: true })}
                       {row('Jumlah ekuitas', E.total, { total: true })}
@@ -3684,7 +3733,7 @@
 
                 {paket && halaman('LAPORAN PERUBAHAN EKUITAS', <>
                   <p className="text-center font-bold mb-2">Periode 1 Januari – 31 Desember {R.year}</p>
-                  <table className="w-full border-collapse"><thead><tr><th className={th}>Keterangan</th><th className={th + ' text-right'}>Modal disetor</th><th className={th + ' text-right'}>Saldo laba</th><th className={th + ' text-right'}>Jumlah ekuitas</th></tr></thead>
+                  <table className="w-full border-collapse"><thead><tr><th className={th}>Keterangan</th><th className={th + ' text-right'}>Modal disetor</th><th className={th + ' text-right'}>Laba ditahan</th><th className={th + ' text-right'}>Jumlah ekuitas</th></tr></thead>
                     <tbody>
                       <tr><td className={td}>Saldo 1 Januari {R.year}</td><td className={tdr}>{uang(R.modalAwal)}</td><td className={tdr}>{uang(E.saldoLabaAwalTahun)}</td><td className={tdr}>{uang(R.modalAwal + E.saldoLabaAwalTahun)}</td></tr>
                       <tr><td className={td}>Setoran modal tahun berjalan</td><td className={tdr}>{uang(R.setoranModal)}</td><td className={tdr}>—</td><td className={tdr}>{uang(R.setoranModal)}</td></tr>
@@ -3707,6 +3756,7 @@
                   <div><p className="font-black">6. Aset tetap</p><p>Harga perolehan {formatIDR(A.hargaPerolehan)}, akumulasi penyusutan {formatIDR(A.akumulasi)}, nilai buku {formatIDR(A.asetTetapNeto)}. Beban penyusutan tahun {R.year}: {formatIDR(lr.penyusutan)} (rincian pada Lampiran 9).</p></div>
                   <div><p className="font-black">7. Liabilitas</p><p>Utang usaha {formatIDR(Lb.utangUsaha)}{Lb.utangTalangan > 0 ? `; utang dana talangan pihak ketiga ${formatIDR(Lb.utangTalangan)}` : ''}; utang PPN {formatIDR(Lb.utangPPN)}; utang PPh Badan {formatIDR(Lb.utangPPh)}; utang pinjaman {formatIDR(Lb.pinjaman)}.</p></div>
                   <div><p className="font-black">8. Pajak penghasilan</p><p>Penghasilan neto fiskal {formatIDR(lr.penghasilanNetoFiskal)}, PPh Badan terutang {formatIDR(R.spt.pph)}, kredit pajak PPh 22/23 {formatIDR(R.spt.kredit)}, angsuran PPh 25 {formatIDR(R.spt.angsuran)}; PPh {R.spt.kurangBayar < 0 ? 'lebih' : 'kurang'} bayar {formatIDR(Math.abs(R.spt.kurangBayar))}.{R.spt.bebanPajakLaporan !== R.spt.pph ? ` Beban pajak pada laba rugi (${formatIDR(R.spt.bebanPajakLaporan)}) berbeda karena kompensasi kerugian / skema pajak.` : ''}</p></div>
+                  <div><p className="font-black">9. Ekuitas dan laba ditahan</p><p>Modal disetor {formatIDR(E.modal)}. Laba ditahan s.d. 31 Desember {R.year - 1} {formatIDR(E.saldoLabaAwalTahun)} ditambah laba bersih tahun {R.year} {formatIDR(E.labaTahunBerjalan)}{E.priveTahunIni > 0 ? ` dikurangi prive/dividen ${formatIDR(E.priveTahunIni)}` : ''} menjadi laba ditahan per 31 Desember {R.year} {formatIDR(E.saldoLabaAkhir)}, yang menjadi saldo awal tahun {R.year + 1}.{Lb.utangTalangan > 0 ? ` Utang dana talangan pihak ketiga yang belum dikembalikan sebesar ${formatIDR(Lb.utangTalangan)} dibawa sebagai liabilitas ke tahun ${R.year + 1}.` : ''}</p></div>
                 </div>)}
                 {tampil('bukubesar') && (() => {
                   const bb = bukuBesar(dbKeuangan(), R.year);
@@ -3766,7 +3816,7 @@
                   const tot = l1.reduce((a, r) => [a[0] + r[1], a[1] + r[2], a[2] + r[3], a[3] + r[4], a[4] + r[5]], [0, 0, 0, 0, 0]);
                   const fiskal = (r) => r[1] - r[4] + r[5];
                   const aktiva = [['Kas tunai', A.kasTunai], ['Kas di bank', A.kasBank], ['Piutang usaha', A.piutang], ['Persediaan', A.persediaan], ['PPN lebih bayar', A.ppnLebihBayar], ['PPh lebih bayar', A.pphLebihBayar], ['Aset tetap — harga perolehan', A.hargaPerolehan], ['Akumulasi penyusutan', -A.akumulasi]];
-                  const pasiva = [['Utang usaha', Lb.utangUsaha], ['Utang dana talangan pihak ketiga', Lb.utangTalangan], ['Utang PPN', Lb.utangPPN], ['Utang PPh Badan', Lb.utangPPh], ['Utang pinjaman', Lb.pinjaman], ['Modal disetor', E.modal], ['Saldo laba', E.saldoLabaAkhir]];
+                  const pasiva = [['Utang usaha', Lb.utangUsaha], ['Utang dana talangan pihak ketiga', Lb.utangTalangan], ['Utang PPN', Lb.utangPPN], ['Utang PPh Badan', Lb.utangPPh], ['Utang pinjaman', Lb.pinjaman], ['Modal disetor', E.modal], ['Laba ditahan (termasuk laba tahun berjalan)', E.saldoLabaAkhir]];
                   const susut = R.penyusutan || [];
                   return (<>
                   {halaman('SPT TAHUNAN PPh BADAN — INDUK', <>
@@ -5589,7 +5639,7 @@
                     {lrRow('Jumlah liabilitas', Lb.total, { total: true })}
                     {lrHead('Ekuitas')}
                     {lrRow('Modal disetor', E.modal, { indent: true })}
-                    {lrRow('Saldo laba awal tahun', E.saldoLabaAwalTahun, { indent: true })}
+                    {lrRow('Laba ditahan (s.d. tahun lalu)', E.saldoLabaAwalTahun, { indent: true, note: 'laba bersih tahun-tahun sebelumnya yang tidak dibagikan' })}
                     {lrRow('Laba (rugi) tahun berjalan', E.labaTahunBerjalan, { indent: true })}
                     {lrRow('Prive / dividen', E.priveTahunIni, { indent: true, neg: true })}
                     {lrRow('Jumlah ekuitas', E.total, { total: true })}
@@ -5773,7 +5823,7 @@
                     {!catatanTutup(lapYear) && <button onClick={() => bukaTutupBuku(lapYear)} className="px-4 py-2 rounded-lg text-sm font-bold bg-amber-500 text-white flex items-center gap-2 shrink-0"><IconBook size={16}/> Tutup Buku {lapYear}</button>}
                   </div>
                   {normalizeTutupBuku(tutupBuku).length > 0 && <div className="overflow-x-auto mt-4"><table className="w-full text-sm min-w-[560px]">
-                    <thead><tr className="text-left text-[11px] uppercase tracking-wider text-slate-500 border-b border-slate-200"><th className="py-2">Tahun</th><th>Ditutup</th><th className="text-right">Laba bersih</th><th className="text-right">PPh kurang/(lebih) bayar</th><th></th></tr></thead>
+                    <thead><tr className="text-left text-[11px] uppercase tracking-wider text-slate-500 border-b border-slate-200"><th className="py-2">Tahun</th><th>Ditutup</th><th className="text-right">Laba bersih</th><th className="text-right">PPh kurang bayar (− = lebih bayar)</th><th></th></tr></thead>
                     <tbody className="divide-y divide-slate-100">
                       {normalizeTutupBuku(tutupBuku).slice().reverse().map(c => (
                         <tr key={c.tahun}>
@@ -5937,6 +5987,19 @@
                   <div className="bg-slate-50 border border-slate-200 rounded-xl p-4">
                     <p className="font-black text-slate-800 mb-1">Laporan keuangan {Y}</p>
                     {baris('Pendapatan usaha', S.lr.pendapatanUsaha)}{baris('Laba sebelum pajak', S.lr.labaSebelumPajak)}{baris('Laba bersih', S.lr.labaBersih, true)}{baris('Total aset 31 Des', S.aset.total)}
+                  </div>
+                </div>
+                <div className="grid sm:grid-cols-2 gap-4">
+                  <div className="bg-emerald-50/60 border border-emerald-200 rounded-xl p-4" data-testid="tutup-laba-ditahan">
+                    <p className="font-black text-slate-800 mb-1">Laba ditahan (ekuitas)</p>
+                    {baris(`Laba ditahan s.d. 31 Des ${Y - 1}`, S.ekuitas.saldoLabaAwalTahun)}{baris(`Laba bersih ${Y}`, S.lr.labaBersih)}{S.ekuitas.priveTahunIni > 0 && baris('Prive / dividen dibagikan', -S.ekuitas.priveTahunIni)}{baris(`Laba ditahan per 1 Jan ${Y + 1}`, S.ekuitas.saldoLabaAkhir, true)}
+                    <p className="text-[11px] text-slate-500 mt-2">Laba bersih {Y} dipindahkan ke <b>Laba ditahan</b> di bagian Ekuitas neraca; di tahun {Y + 1} laba berjalan mulai dari nol.</p>
+                  </div>
+                  <div className="bg-violet-50/60 border border-violet-200 rounded-xl p-4" data-testid="tutup-utang-dibawa">
+                    <p className="font-black text-slate-800 mb-1">Utang dibawa ke {Y + 1}</p>
+                    {baris('Utang dana talangan', S.liabilitas.utangTalangan)}{(S.liabilitas.talanganPerPihak || []).filter(t => t.sisa > 0).map(t => <div key={t.nama} className="flex justify-between gap-3 text-xs text-slate-500 pl-3"><span>{t.nama}</span><span className="tabular-nums">{formatIDR(t.sisa)}</span></div>)}
+                    {baris('Utang usaha (pemasok)', S.liabilitas.utangUsaha)}{baris('Utang pajak (PPN + PPh)', S.liabilitas.utangPPN + S.liabilitas.utangPPh)}{baris('Utang pinjaman', S.liabilitas.pinjaman)}{baris('Jumlah liabilitas', S.liabilitas.total, true)}
+                    <p className="text-[11px] text-slate-500 mt-2">Dana talangan yang baru dikembalikan sebagian tetap tercatat sisanya sebagai utang dan bisa dilunasi di tahun {Y + 1}.</p>
                   </div>
                   <div className="bg-slate-50 border border-slate-200 rounded-xl p-4">
                     <p className="font-black text-slate-800 mb-1">PPh Badan {Y} (tarif umum)</p>
@@ -6342,34 +6405,49 @@
           {(() => {
             const tl = (expenses || []).filter(e => e && ['talangan', 'campuran'].includes(e.paymentStatus) && expTalanganNominal(e) > 0);
             if (!tl.length) return null;
-            const gross = (e) => expTalanganNominal(e);
             const per = {};
-            tl.forEach(e => { const k = String(e.talanganDari || '').trim() || 'Pihak ketiga (tanpa nama)'; const t = per[k] = per[k] || { nama: k, sisa: 0, kembali: 0, items: [] }; if (e.paidDate) t.kembali += gross(e); else { t.sisa += gross(e); t.items.push(e); } });
+            tl.forEach(e => {
+              const k = namaPihak(e); const t = per[k] = per[k] || { nama: k, sisa: 0, kembali: 0, items: [], riwayat: {} };
+              const sisaE = expSisaTalangan(e);
+              t.kembali += expTalanganNominal(e) - sisaE; t.sisa += sisaE;
+              if (sisaE > 0) t.items.push(e);
+              expCicilan(e).forEach(c => { const r = t.riwayat[c.id || c.tgl] = t.riwayat[c.id || c.tgl] || { id: c.id, tgl: c.tgl, akun: akunAman(c.akun), jumlah: 0 }; r.jumlah += num(c.jumlah); });
+            });
             const daftarPihak = Object.values(per).sort((a, b) => b.sisa - a.sisa);
+            daftarPihak.forEach(t => { t.items.sort((a, b) => String(a.date).localeCompare(String(b.date))); t.riwayat = Object.values(t.riwayat).sort((a, b) => String(b.tgl).localeCompare(String(a.tgl))); });
             const totalSisa = daftarPihak.reduce((a, t) => a + t.sisa, 0);
+            const bayar = (t, jml) => { if (bayarTalangan(t.items.map(e => e.id), jml, tglKembali, kasKembali)) setJumlahKembali(j => ({ ...j, [t.nama]: '' })); };
             return (
               <div className="bg-white rounded-2xl border border-violet-200 shadow-sm p-5" data-testid="panel-talangan">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
                     <h3 className="text-sm font-black text-violet-900 uppercase tracking-wider">Dana talangan pihak ketiga</h3>
-                    <p className="text-xs text-slate-500 mt-1 max-w-xl">Pengeluaran PT yang dibayar dulu oleh pihak lain. Uang PT di bank belum berkurang; PT masih berutang sebesar sisa di bawah. Saat PT mengganti, catat tanggal pengembaliannya.</p>
+                    <p className="text-xs text-slate-500 mt-1 max-w-xl">Pengeluaran PT yang dibayar dulu oleh pihak lain. Uang PT belum berkurang; PT masih berutang sebesar sisa di bawah. Pengembalian boleh <b>sebagian</b> — isi jumlahnya. Sisa yang belum dikembalikan saat tutup buku tercatat sebagai <b>utang dana talangan</b> di neraca 31 Desember dan otomatis terbawa ke tahun berikutnya.</p>
                   </div>
-                  <div className="text-right"><div className="text-[11px] font-bold text-slate-500 uppercase">Belum dikembalikan</div><div className="text-xl font-black text-violet-700 tabular-nums">{formatIDR(totalSisa)}</div></div>
+                  <div className="text-right"><div className="text-[11px] font-bold text-slate-500 uppercase">Belum dikembalikan</div><div className="text-xl font-black text-violet-700 tabular-nums" data-testid="total-sisa-talangan">{formatIDR(totalSisa)}</div></div>
                 </div>
                 <div className="flex flex-wrap items-center gap-2 mt-3 text-sm"><label className="font-semibold text-slate-600" htmlFor="tglKembali">Tanggal pengembalian:</label><input id="tglKembali" type="date" value={tglKembali} onChange={(e) => setTglKembali(e.target.value)} className="bg-white border border-slate-200 rounded-lg px-3 py-1.5 text-sm" />
                   <label className="font-semibold text-slate-600 ml-2" htmlFor="kasKembali">dibayar dari:</label><select id="kasKembali" value={kasKembali} onChange={(e) => setKasKembali(e.target.value)} className="bg-white border border-slate-200 rounded-lg px-3 py-1.5 text-sm font-semibold">{Object.entries(AKUN_KAS).map(([k, a]) => <option key={k} value={k}>{namaKas(k)}</option>)}</select></div>
+                {talanganPesan && <p className="mt-2 text-sm font-semibold text-rose-600" role="alert">{talanganPesan}</p>}
                 <div className="mt-3 divide-y divide-slate-100">
                   {daftarPihak.map(t => (
                     <div key={t.nama} className="py-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div><b className="text-slate-800">{t.nama}</b><span className="text-xs text-slate-500 ml-2">sisa <b className="text-violet-700 tabular-nums">{formatIDR(t.sisa)}</b>{t.kembali > 0 && <> · sudah dikembalikan {formatIDR(t.kembali)}</>}</span></div>
-                        {t.items.length > 1 && <button onClick={() => kembalikanTalangan(t.items.map(e => e.id), tglKembali, kasKembali)} className="px-3 py-1.5 rounded-lg text-xs font-bold bg-violet-600 text-white">Kembalikan semua ({formatIDR(t.sisa)})</button>}
+                        {t.sisa > 0 && <div className="flex flex-wrap items-center gap-2">
+                          <input type="number" min="0" aria-label={`Jumlah dikembalikan ke ${t.nama}`} placeholder="Jumlah (Rp)" value={jumlahKembali[t.nama] ?? ''} onChange={(e) => setJumlahKembali(j => ({ ...j, [t.nama]: e.target.value }))} className="w-36 bg-white border border-violet-200 rounded-lg px-3 py-1.5 text-sm tabular-nums" />
+                          <button onClick={() => bayar(t, jumlahKembali[t.nama])} className="px-3 py-1.5 rounded-lg text-xs font-bold bg-violet-600 text-white">Kembalikan jumlah ini</button>
+                          <button onClick={() => bayar(t, t.sisa)} className="px-3 py-1.5 rounded-lg text-xs font-bold border border-violet-300 text-violet-700 hover:bg-violet-50">Lunasi semua ({formatIDR(t.sisa)})</button>
+                        </div>}
                       </div>
-                      {t.items.length > 0 && <div className="mt-2 space-y-1">{t.items.map(e => (
+                      {t.items.length > 0 && <div className="mt-2 space-y-1">{t.items.map(e => { const n = expTalanganNominal(e), sisaE = expSisaTalangan(e); return (
                         <div key={e.id} className="flex flex-wrap items-center gap-2 text-xs bg-slate-50 rounded-lg px-3 py-2">
-                          <span className="text-slate-500 tabular-nums">{e.date}</span><span className="flex-1 min-w-[140px] font-semibold text-slate-700">{e.desc}</span><span className="font-bold tabular-nums">{formatIDR(gross(e))}</span>
-                          <button onClick={() => kembalikanTalangan([e.id], tglKembali, kasKembali)} className="px-2.5 py-1 rounded-md font-bold border border-violet-300 text-violet-700 hover:bg-violet-50">Tandai dikembalikan</button>
-                        </div>))}</div>}
+                          <span className="text-slate-500 tabular-nums">{e.date}</span><span className="flex-1 min-w-[140px] font-semibold text-slate-700">{e.desc}</span>
+                          <span className="font-bold tabular-nums">{sisaE < n ? <>sisa {formatIDR(sisaE)} <span className="font-normal text-slate-400">dari {formatIDR(n)}</span></> : formatIDR(n)}</span>
+                          <button onClick={() => bayarTalangan([e.id], sisaE, tglKembali, kasKembali)} className="px-2.5 py-1 rounded-md font-bold border border-violet-300 text-violet-700 hover:bg-violet-50">Lunasi</button>
+                        </div>); })}</div>}
+                      {t.riwayat.length > 0 && <div className="mt-2 text-[11px] text-slate-500"><span className="font-bold">Riwayat pengembalian:</span>{t.riwayat.map(r => (
+                        <span key={r.id || r.tgl} className="inline-flex items-center gap-1 ml-2 bg-violet-50 border border-violet-100 rounded-md px-2 py-0.5">{r.tgl} · <b className="tabular-nums text-slate-700">{formatIDR(r.jumlah)}</b> · {AKUN_KAS[r.akun].label}{r.id && !kunciTgl(r.tgl) && <button onClick={() => batalBayarTalangan(r.id, r.tgl)} className="ml-1 text-rose-600 font-bold" title="Batalkan pengembalian ini" aria-label={`Batalkan pengembalian ${r.tgl}`}>×</button>}</span>))}</div>}
                     </div>
                   ))}
                 </div>
@@ -6426,10 +6504,10 @@
                       {exp?.paymentStatus === 'campuran'
                         ? <><span className={`px-2.5 py-1 rounded-md text-xs font-bold border ${exp?.paidDate ? 'bg-slate-50 border-slate-200 text-slate-600' : 'bg-sky-50 border-sky-200 text-sky-700'}`}>Kas + talangan</span>
                             <span className="block mt-1 text-[11px] font-semibold text-slate-500 whitespace-nowrap">{AKUN_KAS[expAkunLangsung(exp)].label} {formatIDR(expKasLangsung(exp))}</span>
-                            <span className="block text-[11px] font-semibold text-violet-700 whitespace-nowrap">Talangan {formatIDR(expTalanganNominal(exp))} · {exp?.talanganDari}{exp?.paidDate ? ` · dikembalikan ${exp.paidDate}` : ''}</span></>
+                            <span className="block text-[11px] font-semibold text-violet-700 whitespace-nowrap">Talangan {formatIDR(expTalanganNominal(exp))} · {exp?.talanganDari}{exp?.paidDate ? ` · dikembalikan ${exp.paidDate}` : expCicilan(exp).length ? ` · sisa ${formatIDR(expSisaTalangan(exp))}` : ''}</span></>
                         : exp?.paymentStatus === 'talangan'
-                        ? <><span className={`px-2.5 py-1 rounded-md text-xs font-bold border ${exp?.paidDate ? 'bg-slate-50 border-slate-200 text-slate-600' : 'bg-violet-50 border-violet-200 text-violet-700'}`}>{exp?.paidDate ? 'Talangan dikembalikan' : 'Dana talangan'}</span>
-                            <span className="block mt-1 text-[11px] font-semibold text-slate-500">{exp?.talanganDari}{exp?.paidDate ? ` · ${exp.paidDate} · dari ${AKUN_KAS[expAkun(exp)].label}` : ''}</span></>
+                        ? <><span className={`px-2.5 py-1 rounded-md text-xs font-bold border ${exp?.paidDate ? 'bg-slate-50 border-slate-200 text-slate-600' : 'bg-violet-50 border-violet-200 text-violet-700'}`}>{exp?.paidDate || (expCicilan(exp).length && expSisaTalangan(exp) <= 0) ? 'Talangan dikembalikan' : expCicilan(exp).length ? 'Talangan dikembalikan sebagian' : 'Dana talangan'}</span>
+                            <span className="block mt-1 text-[11px] font-semibold text-slate-500">{exp?.talanganDari}{exp?.paidDate ? ` · ${exp.paidDate} · dari ${AKUN_KAS[expAkun(exp)].label}` : expCicilan(exp).length && expSisaTalangan(exp) > 0 ? ` · sisa ${formatIDR(expSisaTalangan(exp))}` : ''}</span></>
                         : exp?.paymentStatus === 'utang' && !exp?.paidDate
                         ? <span className="px-2.5 py-1 rounded-md text-xs font-bold bg-amber-50 border border-amber-200 text-amber-700">Utang</span>
                         : <><span className="px-2.5 py-1 rounded-md text-xs font-bold bg-emerald-50 border border-emerald-100 text-emerald-700">Lunas</span><span className="block mt-1 text-[11px] font-semibold text-slate-500 whitespace-nowrap">{AKUN_KAS[expAkun(exp)].label}</span></>}
