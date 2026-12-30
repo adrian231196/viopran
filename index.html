@@ -1092,6 +1092,57 @@
     }
 
     // =====================================================================
+    // TUTUP BUKU — tahun yang sudah ditutup dikunci (aturan sama dengan nvpJagaTutupBuku_ di Api.gs)
+    // =====================================================================
+    // Data keuangan per tahun: [kunci, field tanggal, field pelunasan yang masih boleh diisi di tahun berjalan]
+    const KUNCI_TUTUP = [['invoices', 'date', ['paidDate', 'bayarKe']], ['expenses', 'date', ['paidDate', 'akunKas']], ['assets', 'date', []], ['cashTx', 'date', []]];
+    const normalizeTutupBuku = (x) => (Array.isArray(x) ? x : []).filter(t => t && /^\d{4}$/.test(String(t.tahun))).sort((a, b) => String(a.tahun).localeCompare(String(b.tahun)));
+    // tahun yang tertutup di data lama DAN data baru (tahun yang baru dibuka kembali boleh diubah)
+    const tahunTutupBuku = (a, b) => { const sa = new Set(normalizeTutupBuku(a).map(t => String(t.tahun))); return new Set(normalizeTutupBuku(b).map(t => String(t.tahun)).filter(y => sa.has(y))); };
+    const stabil = (v) => Array.isArray(v) ? '[' + v.map(stabil).join(',') + ']' : (v && typeof v === 'object') ? '{' + Object.keys(v).filter(k => v[k] !== undefined && v[k] !== null).sort().map(k => JSON.stringify(k) + ':' + stabil(v[k])).join(',') + '}' : JSON.stringify(v === undefined ? null : v);
+    function jagaTutupBuku(baru, dasar) {
+      if (!baru || !dasar) return { data: baru, dilanggar: 0 };
+      const kunci = tahunTutupBuku(dasar.tutupBuku, baru.tutupBuku);
+      if (!kunci.size) return { data: baru, dilanggar: 0 };
+      const kena = (d) => !!d && kunci.has(String(d).slice(0, 4));
+      let n = 0;
+      const tanpa = (r, f) => { const o = { ...r }; f.forEach(k => delete o[k]); return stabil(o); };
+      const jagaList = (lama, kini, tf, bayar) => {
+        lama = Array.isArray(lama) ? lama : []; kini = Array.isArray(kini) ? kini : [];
+        const mLama = new Map(lama.filter(r => r && r.id).map(r => [r.id, r]));
+        const ada = new Set(), hasil = [];
+        kini.forEach(r => {
+          if (!r || !r.id) { hasil.push(r); return; }
+          ada.add(r.id);
+          const o = mLama.get(r.id);
+          if (!o) { if (kena(r[tf])) { n++; return; } hasil.push(r); return; }            // data baru di tahun tertutup
+          if (!kena(o[tf]) && !kena(r[tf])) { hasil.push(r); return; }
+          if (stabil(o) === stabil(r)) { hasil.push(r); return; }
+          // hanya pelunasan yang berubah & pelunasannya bukan di tahun tertutup → boleh (mis. piutang 2026 dilunasi 2027)
+          if (kena(o[tf]) && kena(r[tf]) && bayar.length && tanpa(o, bayar) === tanpa(r, bayar) && !kena(o.paidDate) && !kena(r.paidDate)) { hasil.push(r); return; }
+          n++; hasil.push(o);
+        });
+        lama.forEach(o => { if (o && o.id && !ada.has(o.id) && kena(o[tf])) { n++; hasil.push(o); } });   // tidak boleh dihapus
+        return hasil;
+      };
+      const out = { ...baru };
+      KUNCI_TUTUP.forEach(([k, tf, bayar]) => { if (Array.isArray(baru[k])) { const h = jagaList(dasar[k], baru[k], tf, bayar); out[k] = n ? sortByDateDesc(h) : h; } });
+      if (baru.stok && typeof baru.stok === 'object') out.stok = { ...baru.stok, mutasi: jagaList(dasar.stok && dasar.stok.mutasi, baru.stok.mutasi, 'tgl', []) };
+      if (baru.ledger && dasar.ledger) {
+        const L = { ...baru.ledger };
+        const isiAngka = (o) => stabil(Object.fromEntries(Object.entries(o || {}).filter(([, v]) => Number(v)).map(([k, v]) => [k, Number(v)])));
+        if (isiAngka(dasar.ledger.opening) !== isiAngka(L.opening)) { n++; L.opening = dasar.ledger.opening; }   // saldo awal memengaruhi semua tahun
+        ['closingInventory', 'saldoBank'].forEach(f => {
+          const ob = { ...(L[f] || {}) }, od = dasar.ledger[f] || {};
+          kunci.forEach(y => { if (stabil(ob[y]) !== stabil(od[y])) { n++; if (od[y] === undefined) delete ob[y]; else ob[y] = od[y]; } });
+          L[f] = ob;
+        });
+        out.ledger = L;
+      }
+      return { data: out, dilanggar: n };
+    }
+
+    // =====================================================================
     // BUKU BESAR — jurnal berpasangan (debit = kredit) dari seluruh transaksi
     // =====================================================================
     // jenis: aset/beban → saldo normal debit; liabilitas/ekuitas/pendapatan → saldo normal kredit
@@ -1945,6 +1996,9 @@
       const [cashTx, setCashTx] = useState([]);
       const [stok, setStok] = useState(() => normalizeStok(null));
       const [hargaPaten, setHargaPaten] = useState([]);
+      const [tutupBuku, setTutupBuku] = useState([]);   // [{ tahun, ditutupPada, oleh, ringkasan, ... }]
+      const [tutupForm, setTutupForm] = useState(null);
+      const [kunciPesan, setKunciPesan] = useState('');
       const [patenForm, setPatenForm] = useState(null);
       const [stokForm, setStokForm] = useState({ jenis: 'tabung', media: 'dcp', kapasitas: '', nama: '' });
       const [mutForm, setMutForm] = useState({ tipe: 'awal', itemId: 'STK-DCP', tgl: '', qty: '', nilai: '', ket: '' });
@@ -2060,12 +2114,13 @@
         setLedger(normalizeLedger(data.ledger));
         setStok(normalizeStok(data.stok));
         setHargaPaten(normalizeHargaPaten(data.hargaPaten));
+        setTutupBuku(normalizeTutupBuku(data.tutupBuku));
       };
 
       // Bentuk data yang disimpan (urutan kunci tetap, agar perbandingan "ada perubahan" akurat)
       const normalizeDb = (data) => {
         const arr = (x) => Array.isArray(x) ? x : [];
-        return { penawaran: arr(data.penawaran), invoices: arr(data.invoices), expenses: arr(data.expenses), suratJalan: arr(data.suratJalan), kwitansi: arr(data.kwitansi), bast: arr(data.bast), spj: arr(data.spj), kopSurat: arr(data.kopSurat), assets: arr(data.assets), cashTx: arr(data.cashTx), ledger: normalizeLedger(data.ledger), stok: normalizeStok(data.stok), hargaPaten: normalizeHargaPaten(data.hargaPaten) };
+        return { penawaran: arr(data.penawaran), invoices: arr(data.invoices), expenses: arr(data.expenses), suratJalan: arr(data.suratJalan), kwitansi: arr(data.kwitansi), bast: arr(data.bast), spj: arr(data.spj), kopSurat: arr(data.kopSurat), assets: arr(data.assets), cashTx: arr(data.cashTx), ledger: normalizeLedger(data.ledger), stok: normalizeStok(data.stok), hargaPaten: normalizeHargaPaten(data.hargaPaten), tutupBuku: normalizeTutupBuku(data.tutupBuku) };
       };
 
       // --- API (GitHub Pages -> Google Apps Script Web App) ---
@@ -2114,6 +2169,12 @@
         setIsSyncing(true);
         const kerja = antrianSimpanRef.current.catch(() => {}).then(async () => {
           let kirim = dataObj;
+          const jaga = jagaTutupBuku(kirim, baseDataRef.current);
+          if (jaga.dilanggar) {
+            kirim = jaga.data;
+            applyLoadedData(kirim);
+            setKunciPesan('Perubahan pada data tahun buku yang sudah ditutup dibatalkan — data tahun itu terkunci. Admin dapat membuka kembali tutup buku di menu Data Keuangan.');
+          }
           for (let coba = 0; coba < 3; coba++) {
             const r = await callApi({ action: 'save', ...apiCredsRef.current, data: kirim, base: verRef.current });
             if (r && r.error === 'AUTH') { authFailedRef.current = true; throw new Error('akun/password sudah diubah — keluar lalu masuk lagi'); }
@@ -2129,8 +2190,9 @@
             if (r && r.error === 'PORTAL_LAMA') throw new Error('versi data tidak dikenali — muat ulang halaman');
             if (!r || !r.ok) throw new Error((r && r.error) || 'respon tidak valid');
             if (r.ver) verRef.current = r.ver;
+            if (r.tutupBukuDitolak) setKunciPesan('Sebagian perubahan dibatalkan server karena menyangkut tahun buku yang sudah ditutup.');
             if (r.data) {
-              // Server menetapkan nomor & harga (akun marketing) → tampilkan versi server, perubahan baru di tab ini tetap
+              // Server menetapkan nomor & harga (akun marketing) / mengoreksi data tahun tertutup → tampilkan versi server, perubahan baru di tab ini tetap
               const server = normalizeDb(typeof r.data === 'string' ? JSON.parse(r.data || '{}') : r.data);
               const terkini = dataTerkiniRef.current || kirim;
               const tampil = JSON.stringify(terkini) === JSON.stringify(kirim) ? server : gabungDenganServer(terkini, kirim, server);
@@ -2199,7 +2261,7 @@
 
       useEffect(() => {
         if (!isDataLoaded || !saveAllowedRef.current) return;
-        const dataToSave = { penawaran, invoices, expenses, suratJalan, kwitansi, bast, spj, kopSurat, assets, cashTx, ledger, stok, hargaPaten };
+        const dataToSave = { penawaran, invoices, expenses, suratJalan, kwitansi, bast, spj, kopSurat, assets, cashTx, ledger, stok, hargaPaten, tutupBuku };
         dataTerkiniRef.current = dataToSave;
         if (isAPI && JSON.stringify(dataToSave) === lastSavedRef.current) { setIsSyncing(false); return; } // tidak ada perubahan
         setIsSyncing(true);
@@ -2217,14 +2279,14 @@
           }
         }, 1500);
         return () => clearTimeout(timeoutId);
-      }, [penawaran, invoices, expenses, suratJalan, kwitansi, bast, spj, kopSurat, assets, cashTx, ledger, stok, hargaPaten, isDataLoaded]);
+      }, [penawaran, invoices, expenses, suratJalan, kwitansi, bast, spj, kopSurat, assets, cashTx, ledger, stok, hargaPaten, tutupBuku, isDataLoaded]);
 
       const handleDownloadPDF = () => {
         const element = document.getElementById('print-container');
         if (!element) return;
 
         setIsGeneratingPDF(true);
-        const namaLap = { labarugi: 'Laba_Rugi', neraca: 'Neraca', pajak: 'Perhitungan_Pajak', bukubesar: 'Buku_Besar' }[printData.part] || 'Laporan_Keuangan';
+        const namaLap = { labarugi: 'Laba_Rugi', neraca: 'Neraca', pajak: 'Perhitungan_Pajak', bukubesar: 'Buku_Besar', tutupbuku: 'Tutup_Buku_Laporan_Tahunan' }[printData.part] || 'Laporan_Keuangan';
         const spjCetak = printData.type === 'spj' ? spjLengkap(printData.item) : null;
         const namaSuratSpj = spjCetak ? ((SPJ_SURAT.find(x => x[0] === printData.surat) || [])[1] || 'Paket Lengkap') : '';
         const fileName = spjCetak
@@ -2242,7 +2304,7 @@
           html2canvas:  { scale: 2, useCORS: true, logging: false },
           jsPDF:        { unit: 'mm', format: spjCetak && spjCetak.kertas !== 'A4' ? [215, 330] : 'a4', orientation: 'portrait' }
         };
-        if (spjCetak) opt.pagebreak = { mode: ['css', 'legacy'], before: '.print-page-break ~ .print-page-break' }; // tiap surat SPJ di halaman baru
+        if (spjCetak || (printData.type === 'lapkeu' && printData.part === 'tutupbuku')) opt.pagebreak = { mode: ['css', 'legacy'], before: '.print-page-break ~ .print-page-break' }; // tiap surat / laporan di halaman baru
 
         html2pdf().set(opt).from(element).save().then(() => {
           setIsGeneratingPDF(false);
@@ -2408,7 +2470,7 @@
       const handleLogout = async () => {
         if (isAPI && apiCredsRef.current) {
           // Simpan dulu perubahan yang belum terkirim, baru kosongkan data dari memori browser.
-          const pending = { penawaran, invoices, expenses, suratJalan, kwitansi, bast, spj, kopSurat, assets, cashTx, ledger, stok, hargaPaten };
+          const pending = { penawaran, invoices, expenses, suratJalan, kwitansi, bast, spj, kopSurat, assets, cashTx, ledger, stok, hargaPaten, tutupBuku };
           if (saveAllowedRef.current && JSON.stringify(pending) !== lastSavedRef.current) {
             const ok = await saveToServer(pending);
             if (!ok && !authFailedRef.current) return; // tetap login agar data tidak hilang
@@ -2417,7 +2479,7 @@
           apiCredsRef.current = null;
           lastSavedRef.current = null;
           setPenawaran([]); setInvoices([]); setExpenses([]); setSuratJalan([]); setKwitansi([]); setBast([]); setBastForm(null); setSpj([]); setKopSurat([]); setSpjForm(null);
-          setAssets([]); setCashTx([]); setLedger(normalizeLedger(null)); setStok(normalizeStok(null)); setHargaPaten([]); setPatenForm(null);
+          setAssets([]); setCashTx([]); setLedger(normalizeLedger(null)); setStok(normalizeStok(null)); setHargaPaten([]); setPatenForm(null); setTutupBuku([]); setTutupForm(null); setKunciPesan('');
           setActiveTab('dashboard');
         }
         setActiveTab('dashboard');
@@ -2429,6 +2491,9 @@
       const executeDelete = () => {
         if (!deleteConfirm) return;
         const { type, id } = deleteConfirm;
+        const recKunci = { invoice: invoices, expense: expenses, asset: assets, cashTx, stokMutasi: stok && stok.mutasi }[type];
+        const rk = Array.isArray(recKunci) ? recKunci.find(r => r && r.id === id) : null;
+        if (rk && kunciTgl(rk.date || rk.tgl)) { setKunciPesan(pesanTahunTutup(rk.date || rk.tgl)); setDeleteConfirm(null); return; }
         // Nomor dokumen lain TIDAK digeser — nomor yang dihapus menjadi celah (jejak audit tetap utuh)
         if (type === 'penawaran') setPenawaran((penawaran||[]).filter(i => i?.id !== id));
         else if (type === 'invoice') {
@@ -2684,6 +2749,9 @@
       };
 
       const handleSaveInvoice = () => {
+        const asalInv = editingId && (invoices || []).find(i => i?.id === editingId);
+        if ((!asalInv && kunciTgl(invoiceForm.date)) || (asalInv && kunciTgl(invoiceForm.date) !== kunciTgl(asalInv.date))) { setFormError(pesanTahunTutup(kunciTgl(invoiceForm.date) ? invoiceForm.date : asalInv.date)); return; }
+        if (kunciTgl(invoiceForm.paidDate) && !(asalInv && asalInv.paidDate === invoiceForm.paidDate)) { setFormError(pesanTahunTutup(invoiceForm.paidDate)); return; }
         const err = validasiItem(invoiceForm, 'invoice'); if (err) { setFormError(err); return; }
         if (invoiceForm.paidDate && invoiceForm.paidDate < invoiceForm.date) { setFormError('Tanggal pelunasan tidak boleh sebelum tanggal invoice.'); return; }
         if (!REKENING[invoiceForm.bayarKe]) { setFormError('Pilih rekening pembayaran (BCA atau Bank DKI).'); return; }
@@ -2715,6 +2783,7 @@
       };
 
       const markInvoicePaid = (inv, date) => {
+        if (kunciTgl(date ? maxDate(inv.date, date) : inv.paidDate)) { setKunciPesan(pesanTahunTutup(date ? maxDate(inv.date, date) : inv.paidDate)); return; }
         const upd = { ...inv, paidDate: date ? maxDate(inv.date, date) : '' };
         setInvoices((invoices||[]).map(i => i?.id === inv.id ? upd : i));
         const r = syncInvoiceDocs(upd, inv.id, suratJalan, kwitansi, { createKwt: !!upd.autoDocs });
@@ -2746,6 +2815,8 @@
 
       const handleSaveExpense = () => {
         if (!expenseForm.date) { setFormError('Tanggal wajib diisi.'); return; }
+        const asalExp = editingId && (expenses || []).find(e => e?.id === editingId);
+        if ((!asalExp && kunciTgl(expenseForm.date)) || (asalExp && kunciTgl(expenseForm.date) !== kunciTgl(asalExp.date))) { setFormError(pesanTahunTutup(kunciTgl(expenseForm.date) ? expenseForm.date : asalExp.date)); return; }
         if (!String(expenseForm.desc || '').trim()) { setFormError('Deskripsi beban wajib diisi.'); return; }
         if (!(num(expenseForm.amount) > 0)) { setFormError('Nominal harus lebih dari 0.'); return; }
         if (!(JENIS_BIAYA[expenseForm.category === 'HPP' ? 'HPP' : 'Operasional'] || []).includes(expenseForm.jenis)) { setFormError('Pilih jenis biaya.'); return; }
@@ -2773,12 +2844,14 @@
       // Aset tetap & transaksi kas lain
       const handleAddAsset = () => {
         if (!assetForm.date || !String(assetForm.name).trim() || !(num(assetForm.cost) > 0)) { setFormError('Lengkapi tanggal perolehan, nama aset, dan harga perolehan.'); return; }
+        if (kunciTgl(assetForm.date)) { setFormError(pesanTahunTutup(assetForm.date)); return; }
         setFormError('');
         setAssets(sortByDateDesc([...(assets||[]), { ...assetForm, cost: rp(assetForm.cost), id: `AST-${Date.now().toString(36).toUpperCase()}` }]));
         setAssetForm(emptyAssetForm);
       };
       const handleAddCash = () => {
         if (!cashForm.date || !JENIS_KAS[cashForm.type] || !(num(cashForm.amount) > 0)) { setFormError('Lengkapi tanggal, jenis, dan jumlah transaksi kas.'); return; }
+        if (kunciTgl(cashForm.date)) { setFormError(pesanTahunTutup(cashForm.date)); return; }
         setFormError('');
         setCashTx(sortByDateDesc([...(cashTx||[]), { ...cashForm, amount: rp(cashForm.amount), id: `KAS-${Date.now().toString(36).toUpperCase()}` }]));
         setCashForm(emptyCashForm);
@@ -2880,7 +2953,7 @@
         handleBackup('sebelum-pulihkan'); // cadangan otomatis data saat ini
         setPenawaran(arr(d.penawaran)); setInvoices(arr(d.invoices)); setExpenses(arr(d.expenses));
         setSuratJalan(arr(d.suratJalan)); setKwitansi(arr(d.kwitansi)); setBast(arr(d.bast)); setSpj(arr(d.spj)); setKopSurat(arr(d.kopSurat));
-        setAssets(arr(d.assets)); setCashTx(arr(d.cashTx)); setLedger(normalizeLedger(d.ledger)); setStok(normalizeStok(d.stok)); if (Array.isArray(d.hargaPaten)) setHargaPaten(normalizeHargaPaten(d.hargaPaten));
+        setAssets(arr(d.assets)); setCashTx(arr(d.cashTx)); setLedger(normalizeLedger(d.ledger)); setStok(normalizeStok(d.stok)); if (Array.isArray(d.hargaPaten)) setHargaPaten(normalizeHargaPaten(d.hargaPaten)); if (Array.isArray(d.tutupBuku)) setTutupBuku(normalizeTutupBuku(d.tutupBuku));
         saveAllowedRef.current = true;
         setLoadError('');
         setRestorePreview(null);
@@ -3012,6 +3085,63 @@
         </table>
       );
       const dbKeuangan = () => ({ invoices, expenses, assets, cashTx, ledger, stok });
+
+      // --- Tutup buku tahunan ---
+      const tahunTutup = new Set(normalizeTutupBuku(tutupBuku).map(t => String(t.tahun)));
+      const kunciTgl = (d) => !!d && tahunTutup.has(String(d).slice(0, 4));
+      const pesanTahunTutup = (d) => `Tahun buku ${String(d).slice(0, 4)} sudah ditutup — data tahun itu tidak bisa ditambah, diubah, atau dihapus. Admin dapat membuka kembali di menu Data Keuangan → Tutup buku.`;
+      const catatanTutup = (y) => normalizeTutupBuku(tutupBuku).find(t => String(t.tahun) === String(y));
+      // Ringkasan angka yang dibekukan saat tutup buku (dipakai untuk mencetak paket laporan tahunan)
+      const buatRingkasanTutup = (Y, f) => {
+        const db = dbKeuangan(), R = computeLedger(db, Y), lr = R.lr;
+        const expY = (expenses || []).filter(e => e && (e.date || '').startsWith(String(Y)));
+        const O = saldoAwalPembukuan(db);
+        const neto = lr.penghasilanNetoFiskal;
+        const kompensasi = Math.min(Math.max(0, neto), Math.max(0, rp(f.kompensasi)));
+        const pkp = Math.max(0, Math.floor((neto - kompensasi) / 1000) * 1000);
+        const pph = hitungPPhBadan(pkp, lr.peredaranBruto, 'umum', lr.pendapatanUsaha);
+        const kredit = R.pphDipotongTahun, angsuran = Math.max(0, rp(f.angsuran25));
+        const kreditPajak = (invoices || []).filter(i => i && String(invPaidDate(i)).startsWith(String(Y)) && invPphPotong(i) > 0)
+          .map(i => ({ no: i.id, pemotong: i.customer || '', jenis: (PPH_POTONG[i.pphJenis] || {}).pendek || 'PPh dipotong', dpp: num(i.subtotal), pph: invPphPotong(i), tgl: invPaidDate(i) }));
+        const penyusutan = (assets || []).filter(a => a && a.date && a.date <= `${Y}-12-31`).map(a => {
+          const k = KELOMPOK_HARTA[a.kelompok] || KELOMPOK_HARTA.k1;
+          return { nama: a.name || '', kelompok: k.label, tarif: k.tarif, perolehan: a.date.slice(0, 7), harga: num(a.cost), sisaAwal: num(a.cost) - penyusutanKumulatif(a, Y - 1), susut: penyusutanKumulatif(a, Y) - penyusutanKumulatif(a, Y - 1) };
+        });
+        if (O.asetTetap > 0) penyusutan.unshift({ nama: 'Aset tetap saldo awal (belum dirinci per aset)', kelompok: '—', tarif: 0, perolehan: '', harga: O.asetTetap, sisaAwal: O.asetTetap - O.akumPenyusutan, susut: 0 });
+        const angsuranBerikut = Math.max(0, Math.floor((pph.pph - kredit) / 12));
+        return {
+          year: Number(Y), lr, aset: R.aset, liabilitas: R.liabilitas, ekuitas: R.ekuitas, arusKas: R.arusKas, ppnMasa: R.ppnMasa, scheme: 'umum', pphDipotongTahun: kredit, peringatan: R.peringatan,
+          modalAwal: R.ekuitas.modal - R.arusKas.pendanaan.modal, setoranModal: R.arusKas.pendanaan.modal,
+          piutangAkhir: (invoices || []).filter(i => i && i.date && i.date <= `${Y}-12-31` && !(invPaidDate(i) && invPaidDate(i) <= `${Y}-12-31`)).length,
+          koreksiPerJenis: rekapJenis(expY.filter(e => e.nonDeductible && e.category !== 'HPP')),
+          koreksiHpp: expY.filter(e => e.nonDeductible && e.category === 'HPP').reduce((a, e) => a + num(e.amount), 0),
+          kreditPajak, penyusutan,
+          spt: { neto, kompensasi, netoSetelah: neto, pkp, pph: pph.pph, metode: pph.metode, pkpFasilitas: pph.pkpFasilitas, kredit, angsuran, kurangBayar: pph.pph - kredit - angsuran, angsuranBerikut, bebanPajakLaporan: lr.bebanPajak },
+        };
+      };
+      const bukaTutupBuku = (Y) => {
+        const y = String(Y);
+        const setor = (cashTx || []).filter(t => t && t.type === 'setor_pph' && (t.date || '').startsWith(y)).reduce((a, t) => a + num(t.amount), 0);
+        const sebelum = normalizeTutupBuku(tutupBuku).find(t => String(t.tahun) === String(Number(y) - 1));
+        setFormError('');
+        setTutupForm({ tahun: y, sektor: (sebelum && sebelum.sektor) || 'perdagangan', angsuran25: String(setor), kompensasi: '0', npwp: (sebelum && sebelum.npwp) || '', direktur: (sebelum && sebelum.direktur) || '', setuju: false });
+      };
+      const simpanTutupBuku = () => {
+        const f = tutupForm, Y = Number(f.tahun);
+        if (!f.setuju) { setFormError('Centang pernyataan bahwa data tahun ini sudah diperiksa.'); return; }
+        const ringkasan = buatRingkasanTutup(Y, f);
+        const rec = { tahun: f.tahun, ditutupPada: new Date().toISOString(), oleh: currentUser?.username || '', sektor: f.sektor === 'jasa' ? 'jasa' : 'perdagangan', npwp: String(f.npwp || '').trim(), direktur: String(f.direktur || '').trim(), angsuran25: rp(f.angsuran25), kompensasi: rp(f.kompensasi), ringkasan };
+        setTutupBuku(t => normalizeTutupBuku([...normalizeTutupBuku(t).filter(x => String(x.tahun) !== f.tahun), rec]));
+        setTutupForm(null); setFormError('');
+        setPrintData({ type: 'lapkeu', item: { ...ringkasan, tutup: rec }, part: 'tutupbuku' });
+      };
+      const cetakTutupBuku = (rec, unduh) => setPrintData({ type: 'lapkeu', item: { ...rec.ringkasan, tutup: rec }, part: 'tutupbuku', autoDownload: !!unduh });
+      const bukaKembaliTutup = (rec) => {
+        const akhir = normalizeTutupBuku(tutupBuku).slice(-1)[0];
+        if (!akhir || String(akhir.tahun) !== String(rec.tahun)) { setKunciPesan(`Buka kembali tahun ${normalizeTutupBuku(tutupBuku).slice(-1)[0]?.tahun} lebih dulu (tahun tutup buku terakhir).`); return; }
+        if (!window.confirm(`Buka kembali tutup buku ${rec.tahun}? Data tahun ${rec.tahun} bisa diubah lagi; laporan tahunan yang sudah dicetak mungkin tidak sama lagi. Lakukan tutup buku ulang setelah koreksi selesai.`)) return;
+        setTutupBuku(t => normalizeTutupBuku(t).filter(x => String(x.tahun) !== String(rec.tahun)));
+      };
 
       // === TAMPILAN KHUSUS CETAK & PDF ===
       // Halaman cetak BAST — mengikuti format berita acara yang biasa dipakai sekolah / instansi
@@ -3378,7 +3508,9 @@
         if (type === 'lapkeu') {
           const R = item, lr = R.lr, A = R.aset, Lb = R.liabilitas, E = R.ekuitas;
           const part = printData.part || 'semua';
-          const tampil = (p) => p === 'bukubesar' ? part === 'bukubesar' : (part === 'semua' || part === p);
+          const paket = part === 'tutupbuku' && R.tutup;   // paket tutup buku: laporan keuangan tahunan + lampiran SPT Tahunan PPh Badan
+          const T = paket ? R.tutup : null;
+          const tampil = (p) => p === 'bukubesar' ? part === 'bukubesar' : (part === 'semua' || part === p || !!paket);
           const row = (label, value, o = {}) => (
             <tr key={o.key || label} className={`${o.total ? 'font-bold border-t border-slate-400' : ''} ${o.grand ? 'font-black border-t-2 border-slate-900 bg-slate-50' : ''} ${o.sub ? 'text-slate-500 text-[10px]' : ''}`}>
               <td className={`py-1 ${o.sub ? 'pl-8' : o.indent ? 'pl-4' : 'pl-1'}`}>{o.sub ? '· ' : ''}{label}</td>
@@ -3400,8 +3532,17 @@
             </div>
           );
           const ttd = (
-            <div className="mt-8 flex justify-end avoid-break text-[11px]"><div className="text-center w-48"><p className="mb-12 text-slate-500">Jakarta, ........................</p><p className="font-bold border-b border-slate-800 pb-0.5">&nbsp;</p><p className="text-[9px] text-slate-500 font-bold mt-1 uppercase tracking-wider">Direktur</p></div></div>
+            <div className="mt-8 flex justify-end avoid-break text-[11px]"><div className="text-center w-48"><p className="mb-12 text-slate-500">Jakarta, {T ? new Date(T.ditutupPada).toLocaleDateString('id-ID', { dateStyle: 'long' }) : '........................'}</p><p className="font-bold border-b border-slate-800 pb-0.5">{(T && T.direktur) || '\u00a0'}</p><p className="text-[9px] text-slate-500 font-bold mt-1 uppercase tracking-wider">Direktur</p></div></div>
           );
+          const halaman = (judul, isi, o = {}) => (
+            <div className="print-page-break max-w-4xl mx-auto bg-white p-6 print-area text-slate-800 mb-6 text-[11px]">{kop(judul)}{isi}{o.tanpaTtd ? null : ttd}</div>
+          );
+          const th = 'py-1 px-1 text-left font-bold border border-slate-400 bg-slate-100';
+          const td = 'py-0.5 px-1 border border-slate-300';
+          const tdr = td + ' text-right whitespace-nowrap tabular-nums';
+          const uang = (v) => (num(v) < 0 ? paren(v) : formatIDR(v));
+          const subjudul = (t) => <p className="font-black uppercase tracking-wider text-[10px] mt-4 mb-1">{t}</p>;
+          const catatanSpt = <p className="mt-3 text-[9px] text-slate-500">Kertas kerja pengisian SPT Tahunan PPh Badan di Coretax (PMK 81 Tahun 2024; PER-11/PJ/2025). Nomor baris mengikuti Induk SPT. Angka berasal dari pembukuan portal — cocokkan dengan bukti potong, rekening koran, dan konsultan pajak sebelum melapor.</p>;
           return (
             <div className="min-h-screen bg-slate-200 py-8 font-sans relative">
               {isGeneratingPDF && (
@@ -3418,6 +3559,27 @@
                 </div>
               </div>
               <div id="print-container" className="bg-transparent">
+                {paket && <div className="print-page-break max-w-4xl mx-auto bg-white p-10 print-area text-slate-800 mb-6 text-[12px]">
+                  <div className="flex items-center gap-4 border-b-[3px] border-slate-900 pb-4">
+                    <img src={LOGO_URL} alt="Logo" className="w-16 h-16 object-contain shrink-0" onError={(e) => { e.target.onerror = null; e.target.src = LOGO_FALLBACK; }} />
+                    <div><h1 className="text-xl font-black text-slate-900">PT NURI VIRA PRATAMA</h1><p className="text-[10px] text-slate-600">{COMPANY.address}</p>{T.npwp && <p className="text-[10px] text-slate-600">NPWP: {T.npwp}</p>}</div>
+                  </div>
+                  <div className="text-center my-16">
+                    <p className="text-[11px] font-bold tracking-[0.3em] text-slate-500">TUTUP BUKU</p>
+                    <h2 className="text-3xl font-black text-slate-900 mt-2">LAPORAN KEUANGAN TAHUNAN</h2>
+                    <p className="text-lg font-bold mt-1">Tahun Buku {R.year}</p>
+                    <p className="text-[11px] text-slate-500 mt-1">1 Januari – 31 Desember {R.year} · disusun berdasarkan SAK EMKM, basis akrual</p>
+                    <p className="text-[11px] font-bold mt-6">beserta Kertas Kerja SPT Tahunan PPh Badan Tahun Pajak {R.year}</p>
+                  </div>
+                  <p className="font-black text-[11px] mb-2">Daftar isi</p>
+                  <ol className="list-decimal pl-5 space-y-0.5 text-[11px]">
+                    <li>Laporan Laba Rugi</li><li>Laporan Posisi Keuangan (Neraca)</li><li>Laporan Arus Kas</li><li>Laporan Perubahan Ekuitas</li><li>Catatan atas Laporan Keuangan</li>
+                    <li>Perhitungan Pajak (PPN per masa & PPh Badan)</li><li>Induk SPT Tahunan PPh Badan — Bagian D, E, F (perhitungan PPh)</li>
+                    <li>Lampiran 1 ({T.sektor === 'jasa' ? 'L1-D Jasa' : 'L1-C Perdagangan'}) — Rekonsiliasi laba rugi fiskal & neraca</li>
+                    <li>Lampiran 3 — Kredit pajak (PPh dipotong pihak lain)</li><li>Lampiran 4 — Penghasilan PPh final & non objek pajak</li><li>Lampiran 6 — Angsuran PPh Pasal 25 tahun berjalan</li><li>Lampiran 8 — Fasilitas Pasal 31E</li><li>Lampiran 9 — Daftar penyusutan aset tetap</li>
+                  </ol>
+                  <p className="mt-10 text-[10px] text-slate-500">Ditutup pada {new Date(T.ditutupPada).toLocaleString('id-ID', { dateStyle: 'long', timeStyle: 'short' })}{T.oleh ? ` oleh ${T.oleh}` : ''}. Angka dalam paket ini dibekukan saat tutup buku.</p>
+                </div>}
                 {tampil('labarugi') && <div className="print-page-break max-w-4xl mx-auto bg-white p-6 print-area text-slate-800 mb-6 text-[11px]">
                   {kop('LAPORAN LABA RUGI')}
                   <p className="text-center font-bold mb-2">Periode 1 Januari – 31 Desember {R.year}</p>
@@ -3520,6 +3682,32 @@
                   {ttd}
                 </div>); })()}
 
+                {paket && halaman('LAPORAN PERUBAHAN EKUITAS', <>
+                  <p className="text-center font-bold mb-2">Periode 1 Januari – 31 Desember {R.year}</p>
+                  <table className="w-full border-collapse"><thead><tr><th className={th}>Keterangan</th><th className={th + ' text-right'}>Modal disetor</th><th className={th + ' text-right'}>Saldo laba</th><th className={th + ' text-right'}>Jumlah ekuitas</th></tr></thead>
+                    <tbody>
+                      <tr><td className={td}>Saldo 1 Januari {R.year}</td><td className={tdr}>{uang(R.modalAwal)}</td><td className={tdr}>{uang(E.saldoLabaAwalTahun)}</td><td className={tdr}>{uang(R.modalAwal + E.saldoLabaAwalTahun)}</td></tr>
+                      <tr><td className={td}>Setoran modal tahun berjalan</td><td className={tdr}>{uang(R.setoranModal)}</td><td className={tdr}>—</td><td className={tdr}>{uang(R.setoranModal)}</td></tr>
+                      <tr><td className={td}>Laba (rugi) tahun berjalan</td><td className={tdr}>—</td><td className={tdr}>{uang(E.labaTahunBerjalan)}</td><td className={tdr}>{uang(E.labaTahunBerjalan)}</td></tr>
+                      <tr><td className={td}>Prive / pembagian dividen</td><td className={tdr}>—</td><td className={tdr}>{paren(E.priveTahunIni)}</td><td className={tdr}>{paren(E.priveTahunIni)}</td></tr>
+                      <tr className="font-black bg-slate-50"><td className={td}>Saldo 31 Desember {R.year}</td><td className={tdr}>{uang(E.modal)}</td><td className={tdr}>{uang(E.saldoLabaAkhir)}</td><td className={tdr}>{uang(E.total)}</td></tr>
+                    </tbody></table>
+                </>)}
+                {paket && halaman('CATATAN ATAS LAPORAN KEUANGAN', <div className="space-y-3 leading-relaxed">
+                  <div><p className="font-black">1. Umum</p><p>PT Nuri Vira Pratama (merek Viopran Fire Extinguisher) berkedudukan di {COMPANY.address}. Kegiatan usaha: {COMPANY.tagline.toLowerCase()}, termasuk penjualan, pengisian ulang, dan pemeriksaan alat pemadam api ringan (APAR).</p></div>
+                  <div><p className="font-black">2. Kebijakan akuntansi</p>
+                    <p>a. Laporan keuangan disusun berdasarkan Standar Akuntansi Keuangan Entitas Mikro, Kecil, dan Menengah (SAK EMKM) dengan basis akrual dan dasar biaya historis, dalam mata uang Rupiah.</p>
+                    <p>b. Pendapatan diakui saat invoice diterbitkan; penjualan kena PPN disajikan sebesar DPP. PPN keluaran yang dipungut pembeli (bendahara pemerintah) tidak menjadi utang perusahaan.</p>
+                    <p>c. Persediaan diukur dengan metode rata-rata tertimbang / hasil stock opname akhir tahun; harga pokok penjualan = persediaan awal + pembelian − persediaan akhir.</p>
+                    <p>d. Aset tetap dicatat sebesar harga perolehan dan disusutkan dengan metode garis lurus sesuai kelompok harta Pasal 11 UU PPh, mulai bulan perolehan.</p>
+                    <p>e. Beban pajak penghasilan dihitung dengan tarif Pasal 17 UU PPh dan fasilitas Pasal 31E bagi peredaran bruto s.d. Rp50 miliar.</p></div>
+                  <div><p className="font-black">3. Kas dan bank</p><p>Kas tunai {formatIDR(A.kasTunai)}; kas bank (Bank DKI 50308011105 a/n PT Nuri Vira Pratama) {formatIDR(A.kasBank)}. Jumlah {formatIDR(A.kas)}.</p></div>
+                  <div><p className="font-black">4. Piutang usaha</p><p>Tagihan invoice yang belum dilunasi per 31 Desember {R.year}: {formatIDR(A.piutang)}{R.piutangAkhir ? ` (${R.piutangAkhir} invoice)` : ''}. Seluruh piutang dinilai dapat ditagih; tidak dibentuk cadangan kerugian piutang.</p></div>
+                  <div><p className="font-black">5. Persediaan</p><p>Persediaan bahan & barang per 31 Desember {R.year}: {formatIDR(A.persediaan)}.</p></div>
+                  <div><p className="font-black">6. Aset tetap</p><p>Harga perolehan {formatIDR(A.hargaPerolehan)}, akumulasi penyusutan {formatIDR(A.akumulasi)}, nilai buku {formatIDR(A.asetTetapNeto)}. Beban penyusutan tahun {R.year}: {formatIDR(lr.penyusutan)} (rincian pada Lampiran 9).</p></div>
+                  <div><p className="font-black">7. Liabilitas</p><p>Utang usaha {formatIDR(Lb.utangUsaha)}{Lb.utangTalangan > 0 ? `; utang dana talangan pihak ketiga ${formatIDR(Lb.utangTalangan)}` : ''}; utang PPN {formatIDR(Lb.utangPPN)}; utang PPh Badan {formatIDR(Lb.utangPPh)}; utang pinjaman {formatIDR(Lb.pinjaman)}.</p></div>
+                  <div><p className="font-black">8. Pajak penghasilan</p><p>Penghasilan neto fiskal {formatIDR(lr.penghasilanNetoFiskal)}, PPh Badan terutang {formatIDR(R.spt.pph)}, kredit pajak PPh 22/23 {formatIDR(R.spt.kredit)}, angsuran PPh 25 {formatIDR(R.spt.angsuran)}; PPh {R.spt.kurangBayar < 0 ? 'lebih' : 'kurang'} bayar {formatIDR(Math.abs(R.spt.kurangBayar))}.{R.spt.bebanPajakLaporan !== R.spt.pph ? ` Beban pajak pada laba rugi (${formatIDR(R.spt.bebanPajakLaporan)}) berbeda karena kompensasi kerugian / skema pajak.` : ''}</p></div>
+                </div>)}
                 {tampil('bukubesar') && (() => {
                   const bb = bukuBesar(dbKeuangan(), R.year);
                   const t = printData.bbTab || 'buku';
@@ -3559,6 +3747,82 @@
                   <p className="mt-2 text-[9px] text-slate-500">Metode: {lr.pph.metode}. Estimasi berdasarkan data portal; bukan pengganti SPT resmi.</p>
                   {ttd}
                 </div>}
+                {paket && (() => { const S = R.spt, kodeL1 = T.sektor === 'jasa' ? 'L1-D (Jasa)' : 'L1-C (Perdagangan)';
+                  const induk = [
+                    ['D', '4', 'Penghasilan neto fiskal sebelum fasilitas (dari Lampiran 1)', S.neto], ['D', '5', 'Fasilitas penanaman modal', 0], ['D', '6', 'Fasilitas pengembangan SDM / vokasi', 0],
+                    ['D', '7', 'Penghasilan neto fiskal setelah fasilitas (4 − 5 − 6)', S.neto], ['D', '8', 'Kompensasi kerugian', S.kompensasi], ['D', '9', 'Penghasilan Kena Pajak (7 − 8)', S.pkp],
+                    ['D', '10', 'Fasilitas litbang', 0], ['D', '11', 'Tarif: ' + S.metode, null], ['D', '12', 'PPh terutang (Lampiran 8 bila memakai Pasal 31E)', S.pph],
+                    ['E', '13', 'Kredit pajak (Lampiran 3)', S.kredit], ['E', '14', 'Angsuran PPh Pasal 25 yang dibayar sendiri', S.angsuran], ['E', '15', 'STP PPh Pasal 25 (pokok)', 0], ['E', '16', 'Fasilitas PPh Badan', 0],
+                    ['F', '17a', S.kurangBayar < 0 ? 'PPh lebih bayar (12 − 13 − 14 − 15 − 16)' : 'PPh kurang bayar / PPh 29 (12 − 13 − 14 − 15 − 16)', S.kurangBayar], ['F', '17b', 'SK persetujuan penundaan/angsuran', 0], ['F', '17c', 'PPh yang masih harus dibayar (17a − 17b)', Math.max(0, S.kurangBayar)],
+                  ];
+                  const l1 = [
+                    ['Peredaran usaha', lr.pendapatanUsaha, 0, 0, 0, 0],
+                    ['Harga pokok penjualan', -lr.hpp, 0, 0, 0, R.koreksiHpp],
+                    ...lr.bebanPerJenis.map(([j, v]) => ['Beban usaha — ' + j, -v, 0, 0, 0, ((R.koreksiPerJenis || []).find(x => x[0] === j) || [0, 0])[1]]),
+                    ['Beban penyusutan', -lr.penyusutan, 0, 0, 0, 0],
+                    ['Pendapatan lain-lain', lr.pendapatanLain, 0, 0, 0, 0],
+                    ['Bunga / jasa giro bank (PPh final Pasal 4 ayat 2)', lr.bungaBank, lr.bungaBank, 0, lr.bungaBank, 0],
+                  ];
+                  const tot = l1.reduce((a, r) => [a[0] + r[1], a[1] + r[2], a[2] + r[3], a[3] + r[4], a[4] + r[5]], [0, 0, 0, 0, 0]);
+                  const fiskal = (r) => r[1] - r[4] + r[5];
+                  const aktiva = [['Kas tunai', A.kasTunai], ['Kas di bank', A.kasBank], ['Piutang usaha', A.piutang], ['Persediaan', A.persediaan], ['PPN lebih bayar', A.ppnLebihBayar], ['PPh lebih bayar', A.pphLebihBayar], ['Aset tetap — harga perolehan', A.hargaPerolehan], ['Akumulasi penyusutan', -A.akumulasi]];
+                  const pasiva = [['Utang usaha', Lb.utangUsaha], ['Utang dana talangan pihak ketiga', Lb.utangTalangan], ['Utang PPN', Lb.utangPPN], ['Utang PPh Badan', Lb.utangPPh], ['Utang pinjaman', Lb.pinjaman], ['Modal disetor', E.modal], ['Saldo laba', E.saldoLabaAkhir]];
+                  const susut = R.penyusutan || [];
+                  return (<>
+                  {halaman('SPT TAHUNAN PPh BADAN — INDUK', <>
+                    <p className="text-center font-bold mb-1">Tahun Pajak {R.year} · Pembukuan stelsel akrual · Sektor {kodeL1}</p>
+                    <p className="text-center text-[10px] mb-2">Nama WP: PT Nuri Vira Pratama{T.npwp ? ` · NPWP ${T.npwp}` : ''}</p>
+                    {subjudul('Bagian D — Penghitungan PPh terutang, E — Pengurang, F — PPh kurang/lebih bayar')}
+                    <table className="w-full border-collapse"><thead><tr><th className={th + ' w-10'}>Bag.</th><th className={th + ' w-12'}>No.</th><th className={th}>Uraian</th><th className={th + ' text-right w-40'}>Rupiah</th></tr></thead>
+                      <tbody>{induk.map(([b, n, u, v]) => <tr key={n} className={['9', '12', '17a'].includes(n) ? 'font-bold bg-slate-50' : ''}><td className={td + ' text-center'}>{b}</td><td className={td + ' text-center'}>{n}</td><td className={td}>{u}</td><td className={tdr}>{v === null ? '' : uang(v)}</td></tr>)}</tbody></table>
+                    {subjudul('Bagian G — Angsuran PPh Pasal 25 tahun berikutnya')}
+                    <p>Angsuran PPh Pasal 25 tahun {R.year + 1} = (PPh terutang − kredit pajak) ÷ 12 = ({formatIDR(S.pph)} − {formatIDR(S.kredit)}) ÷ 12 = <b>{formatIDR(S.angsuranBerikut)}</b> per bulan (rincian Lampiran 6).</p>
+                    {subjudul('Bagian H — Pernyataan')}
+                    <p>Penyusutan/amortisasi fiskal dibebankan: <b>{susut.length ? 'Ya' : 'Tidak'}</b>{susut.length ? ' (Lampiran 9)' : ''}. Transaksi dengan pihak afiliasi, investasi, dan utang pemegang saham: isi sesuai kondisi perusahaan di Coretax.</p>
+                    {catatanSpt}
+                  </>)}
+                  {halaman(`SPT PPh BADAN — LAMPIRAN 1 (${kodeL1})`, <>
+                    {subjudul('A. Rekonsiliasi laba rugi komersial ke fiskal')}
+                    <table className="w-full border-collapse text-[10px]"><thead><tr><th className={th}>Pos</th><th className={th + ' text-right'}>Komersial</th><th className={th + ' text-right'}>Dikenakan PPh final</th><th className={th + ' text-right'}>Non objek pajak</th><th className={th + ' text-right'}>Koreksi fiskal negatif</th><th className={th + ' text-right'}>Koreksi fiskal positif</th><th className={th + ' text-right'}>Fiskal</th></tr></thead>
+                      <tbody>
+                        {l1.map((r, k) => <tr key={k}><td className={td}>{r[0]}</td><td className={tdr}>{uang(r[1])}</td><td className={tdr}>{uang(r[2])}</td><td className={tdr}>{uang(r[3])}</td><td className={tdr}>{uang(r[4])}</td><td className={tdr}>{uang(r[5])}</td><td className={tdr}>{uang(fiskal(r))}</td></tr>)}
+                        <tr className="font-black bg-slate-50"><td className={td}>Laba sebelum pajak / penghasilan neto fiskal</td><td className={tdr}>{uang(tot[0])}</td><td className={tdr}>{uang(tot[1])}</td><td className={tdr}>{uang(tot[2])}</td><td className={tdr}>{uang(tot[3])}</td><td className={tdr}>{uang(tot[4])}</td><td className={tdr}>{uang(tot[0] - tot[3] + tot[4])}</td></tr>
+                      </tbody></table>
+                    <p className="text-[9px] text-slate-500 mt-1">Koreksi fiskal positif = beban yang ditandai "tidak dapat dikurangkan" (non-deductible). Koreksi negatif = penghasilan yang sudah dikenai PPh final. Pilih kode koreksi (FPO-/FNE-) dan kode akun yang sesuai di Coretax.</p>
+                    {subjudul(`B. Neraca per 31 Desember ${R.year}`)}
+                    <div className="grid grid-cols-2 gap-4">
+                      <table className="w-full border-collapse"><thead><tr><th className={th}>Aktiva</th><th className={th + ' text-right'}>Rupiah</th></tr></thead><tbody>{aktiva.map(([l, v]) => <tr key={l}><td className={td}>{l}</td><td className={tdr}>{uang(v)}</td></tr>)}<tr className="font-black bg-slate-50"><td className={td}>Jumlah aktiva</td><td className={tdr}>{uang(A.total)}</td></tr></tbody></table>
+                      <table className="w-full border-collapse"><thead><tr><th className={th}>Pasiva</th><th className={th + ' text-right'}>Rupiah</th></tr></thead><tbody>{pasiva.map(([l, v]) => <tr key={l}><td className={td}>{l}</td><td className={tdr}>{uang(v)}</td></tr>)}<tr className="font-black bg-slate-50"><td className={td}>Jumlah pasiva</td><td className={tdr}>{uang(Lb.total + E.total)}</td></tr></tbody></table>
+                    </div>
+                    {catatanSpt}
+                  </>)}
+                  {halaman('SPT PPh BADAN — LAMPIRAN 3, 4, 6, 8', <>
+                    {subjudul('Lampiran 3 — Kredit pajak: PPh dipotong/dipungut pihak lain')}
+                    <table className="w-full border-collapse text-[10px]"><thead><tr><th className={th}>No.</th><th className={th}>Nama pemotong/pemungut</th><th className={th}>NPWP pemotong</th><th className={th}>Jenis PPh</th><th className={th + ' text-right'}>DPP</th><th className={th + ' text-right'}>PPh dipotong</th><th className={th}>Tanggal</th><th className={th}>Dasar (invoice)</th></tr></thead>
+                      <tbody>{(R.kreditPajak || []).length === 0 ? <tr><td className={td + ' text-center'} colSpan="8">Tidak ada PPh yang dipotong pihak lain.</td></tr> : R.kreditPajak.map((k, i) => <tr key={k.no}><td className={td}>{i + 1}</td><td className={td}>{k.pemotong}</td><td className={td + ' text-slate-400'}>(dari bukti potong)</td><td className={td}>{k.jenis}</td><td className={tdr}>{uang(k.dpp)}</td><td className={tdr}>{uang(k.pph)}</td><td className={td + ' whitespace-nowrap'}>{k.tgl}</td><td className={td}>{k.no}</td></tr>)}
+                        <tr className="font-black bg-slate-50"><td className={td} colSpan="5">Jumlah kredit pajak (Induk E.13)</td><td className={tdr}>{uang(S.kredit)}</td><td className={td} colSpan="2"></td></tr></tbody></table>
+                    {subjudul('Lampiran 4 — Penghasilan yang dikenai PPh final & bukan objek pajak')}
+                    <table className="w-full border-collapse text-[10px]"><thead><tr><th className={th}>Jenis penghasilan</th><th className={th}>Pemotong</th><th className={th + ' text-right'}>Penghasilan (tercatat)</th><th className={th}>Tarif / keterangan</th></tr></thead>
+                      <tbody><tr><td className={td}>Bunga deposito/tabungan & jasa giro (PPh final Pasal 4 ayat 2)</td><td className={td}>Bank</td><td className={tdr}>{uang(lr.bungaBank)}</td><td className={td}>20% — dipotong bank, lihat rekening koran</td></tr>
+                        <tr><td className={td}>Penghasilan bukan objek pajak</td><td className={td}>—</td><td className={tdr}>{uang(0)}</td><td className={td}>Tidak ada</td></tr></tbody></table>
+                    {subjudul(`Lampiran 6 — Angsuran PPh Pasal 25 tahun ${R.year + 1}`)}
+                    <table className="w-full border-collapse"><tbody>
+                      {[['1', 'Penghasilan neto sebagai dasar angsuran', S.neto], ['2', 'Kompensasi kerugian', S.kompensasi], ['3', 'Penghasilan Kena Pajak (1 − 2)', S.pkp], ['4', 'PPh terutang (tarif PPh Badan, termasuk fasilitas Pasal 31E)', S.pph], ['5', 'Kredit pajak tahun lalu (PPh 22/23)', S.kredit], ['6', 'PPh yang harus dibayar sendiri (4 − 5)', Math.max(0, S.pph - S.kredit)], ['7', 'Angsuran PPh Pasal 25 per bulan (6 ÷ 12)', S.angsuranBerikut]].map(([n, u, v]) => <tr key={n} className={n === '7' ? 'font-black bg-slate-50' : ''}><td className={td + ' w-10 text-center'}>{n}</td><td className={td}>{u}</td><td className={tdr + ' w-40'}>{uang(v)}</td></tr>)}
+                    </tbody></table>
+                    {subjudul('Lampiran 8 — Fasilitas pengurangan tarif Pasal 31E')}
+                    <table className="w-full border-collapse"><tbody>
+                      {[['Peredaran bruto', lr.peredaranBruto], ['Penghasilan Kena Pajak', S.pkp], ['PKP yang memperoleh fasilitas (Rp4,8 M ÷ peredaran bruto × PKP)', S.pkpFasilitas], ['PKP tanpa fasilitas', S.pkp - S.pkpFasilitas], ['PPh atas PKP fasilitas (50% × 22%)', Math.floor(S.pkpFasilitas * PPH_BADAN_TARIF * 0.5)], ['PPh atas PKP tanpa fasilitas (22%)', Math.floor((S.pkp - S.pkpFasilitas) * PPH_BADAN_TARIF)], ['PPh terutang (ke Induk D.12)', S.pph]].map(([u, v], k) => <tr key={k} className={k === 6 ? 'font-black bg-slate-50' : ''}><td className={td}>{u}</td><td className={tdr + ' w-40'}>{uang(v)}</td></tr>)}
+                    </tbody></table>
+                    {lr.peredaranBruto > PPH_31E_BATAS_BRUTO && <p className="text-[10px] text-rose-700 mt-1">Peredaran bruto di atas Rp50 miliar — fasilitas Pasal 31E tidak berlaku.</p>}
+                    {catatanSpt}
+                  </>)}
+                  {halaman('SPT PPh BADAN — LAMPIRAN 9: DAFTAR PENYUSUTAN', <>
+                    <table className="w-full border-collapse text-[10px]"><thead><tr><th className={th}>No.</th><th className={th}>Nama harta</th><th className={th}>Kelompok / jenis harta</th><th className={th}>Bulan/tahun perolehan</th><th className={th + ' text-right'}>Harga perolehan</th><th className={th + ' text-right'}>Nilai sisa buku fiskal awal tahun</th><th className={th}>Metode</th><th className={th + ' text-right'}>Penyusutan fiskal tahun ini</th></tr></thead>
+                      <tbody>{susut.length === 0 ? <tr><td className={td + ' text-center'} colSpan="8">Tidak ada aset tetap.</td></tr> : susut.map((a, i) => <tr key={i}><td className={td}>{i + 1}</td><td className={td}>{a.nama}</td><td className={td}>{a.kelompok}</td><td className={td + ' whitespace-nowrap'}>{a.perolehan}</td><td className={tdr}>{uang(a.harga)}</td><td className={tdr}>{uang(a.sisaAwal)}</td><td className={td}>{a.tarif ? `Garis lurus ${(a.tarif * 100).toLocaleString('id-ID')}%` : '—'}</td><td className={tdr}>{uang(a.susut)}</td></tr>)}
+                        <tr className="font-black bg-slate-50"><td className={td} colSpan="7">Jumlah penyusutan fiskal</td><td className={tdr}>{uang(susut.reduce((a, x) => a + num(x.susut), 0))}</td></tr></tbody></table>
+                    {catatanSpt}
+                  </>)}
+                  </>); })()}
               </div>
             </div>
           );
@@ -5235,9 +5499,20 @@
                   <button onClick={() => setPrintData({ type: 'lapkeu', item: R, part: lapTab, bbTab, autoDownload: true })} className="px-4 py-2 rounded-lg text-sm font-bold bg-rose-600 text-white flex items-center gap-2"><IconDownload size={16}/> PDF</button>
                   <button onClick={() => setPrintData({ type: 'lapkeu', item: R })} className="px-3 py-2 rounded-lg text-sm font-bold border border-slate-300 text-slate-600 hover:bg-slate-50" title="Cetak Laba Rugi, Neraca, dan Pajak sekaligus">Cetak semua</button>
                 </>}
+                {isAdmin && (catatanTutup(lapYear)
+                  ? <button onClick={() => cetakTutupBuku(catatanTutup(lapYear))} className="px-4 py-2 rounded-lg text-sm font-bold bg-emerald-600 text-white flex items-center gap-2 hover:bg-emerald-700" title="Laporan keuangan tahunan & lampiran SPT Tahunan PPh Badan"><IconBook size={16}/> Laporan Tutup Buku {lapYear}</button>
+                  : <button onClick={() => bukaTutupBuku(lapYear)} className="px-4 py-2 rounded-lg text-sm font-bold bg-amber-500 text-white flex items-center gap-2 hover:bg-amber-600" title="Kunci data tahun ini & buat laporan tahunan"><IconBook size={16}/> Tutup Buku {lapYear}</button>)}
               </div>
             </div>
 
+            {catatanTutup(lapYear) && (() => { const c = catatanTutup(lapYear); return (
+              <div className="bg-emerald-50 border border-emerald-200 text-emerald-900 rounded-2xl p-4 text-sm flex flex-col sm:flex-row sm:items-center gap-3">
+                <span className="flex-1"><b>Tahun buku {lapYear} sudah ditutup</b> pada {new Date(c.ditutupPada).toLocaleDateString('id-ID', { dateStyle: 'long' })}{c.oleh ? ` oleh ${c.oleh}` : ''}. Invoice, pengeluaran, aset, dan transaksi kas tahun {lapYear} terkunci; saldo akhirnya menjadi saldo awal {Number(lapYear) + 1}.</span>
+                {isAdmin && <span className="flex gap-2 shrink-0">
+                  <button onClick={() => cetakTutupBuku(c)} className="px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-600 text-white">Cetak laporan</button>
+                  <button onClick={() => bukaKembaliTutup(c)} className="px-3 py-1.5 rounded-lg text-xs font-bold border border-emerald-300 text-emerald-800 bg-white">Buka kembali</button>
+                </span>}
+              </div>); })()}
             {R.peringatan.length > 0 && (
               <div className="bg-amber-50 border border-amber-200 text-amber-800 rounded-2xl p-4 text-sm space-y-1">
                 {R.peringatan.map((t, k) => <div key={k} className="flex items-start gap-2"><IconAlertCircle size={16}/> <span>{t}</span></div>)}
@@ -5489,6 +5764,34 @@
 
             {lapTab === 'pengaturan' && (
               <div className="space-y-6">
+                {isAdmin && <div className={`${box} p-6`}>
+                  <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                    <div>
+                      <h3 className="text-lg font-black text-slate-900">Tutup buku tahunan</h3>
+                      <p className="text-sm text-slate-500 mt-1 max-w-3xl">Dilakukan setiap akhir Desember setelah semua transaksi tahun itu dicatat. Data tahun tersebut dikunci, saldo akhirnya terbawa ke tahun berikutnya, dan dibuat paket <b>laporan keuangan tahunan (SAK EMKM)</b> serta <b>kertas kerja SPT Tahunan PPh Badan</b> (format Coretax).</p>
+                    </div>
+                    {!catatanTutup(lapYear) && <button onClick={() => bukaTutupBuku(lapYear)} className="px-4 py-2 rounded-lg text-sm font-bold bg-amber-500 text-white flex items-center gap-2 shrink-0"><IconBook size={16}/> Tutup Buku {lapYear}</button>}
+                  </div>
+                  {normalizeTutupBuku(tutupBuku).length > 0 && <div className="overflow-x-auto mt-4"><table className="w-full text-sm min-w-[560px]">
+                    <thead><tr className="text-left text-[11px] uppercase tracking-wider text-slate-500 border-b border-slate-200"><th className="py-2">Tahun</th><th>Ditutup</th><th className="text-right">Laba bersih</th><th className="text-right">PPh kurang/(lebih) bayar</th><th></th></tr></thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {normalizeTutupBuku(tutupBuku).slice().reverse().map(c => (
+                        <tr key={c.tahun}>
+                          <td className="py-2 font-black">{c.tahun}</td>
+                          <td className="text-slate-600">{new Date(c.ditutupPada).toLocaleDateString('id-ID', { dateStyle: 'medium' })}{c.oleh ? ` · ${c.oleh}` : ''}</td>
+                          <td className="text-right tabular-nums font-semibold">{formatIDR(c.ringkasan?.lr?.labaBersih)}</td>
+                          <td className="text-right tabular-nums font-semibold">{(c.ringkasan?.spt?.kurangBayar || 0) < 0 ? paren(c.ringkasan.spt.kurangBayar) : formatIDR(c.ringkasan?.spt?.kurangBayar)}</td>
+                          <td className="text-right whitespace-nowrap">
+                            <button onClick={() => cetakTutupBuku(c)} className="px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-800 text-white">Cetak</button>{' '}
+                            <button onClick={() => cetakTutupBuku(c, true)} className="px-2.5 py-1 rounded-lg text-xs font-bold bg-rose-600 text-white">PDF</button>{' '}
+                            <button onClick={() => bukaKembaliTutup(c)} className="px-2.5 py-1 rounded-lg text-xs font-bold border border-slate-300 text-slate-600">Buka kembali</button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table></div>}
+                </div>}
+                {tahunTutup.size > 0 && <p className="text-xs bg-slate-50 border border-slate-200 text-slate-600 rounded-xl p-3">Saldo awal, serta persediaan akhir & saldo bank untuk tahun yang sudah ditutup, terkunci. Perubahan pada isian tersebut akan dibatalkan otomatis.</p>}
                 <div className="grid lg:grid-cols-2 gap-6">
                   <div className={`${box} p-6`}>
                     <h3 className="text-lg font-black text-slate-900">1. Saldo awal</h3>
@@ -5592,6 +5895,66 @@
                 </div>
               </div>
             )}
+            {tutupForm && isAdmin && renderTutupModal()}
+          </div>
+        );
+      };
+
+      const renderTutupModal = () => {
+        const f = tutupForm, Y = Number(f.tahun);
+        const R0 = computeLedger(dbKeuangan(), Y);
+        const urutOk = Y <= R0.firstYear || tahunTutup.has(String(Y - 1));
+        const S = buatRingkasanTutup(Y, f), spt = S.spt;
+        const cls = 'w-full bg-white border border-slate-200 rounded-lg px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-amber-400';
+        const baris = (l, v, b) => <div className={`flex justify-between gap-3 py-1 ${b ? 'font-black border-t border-slate-300 mt-1 pt-2' : ''}`}><span>{l}</span><span className="tabular-nums">{v < 0 ? paren(v) : formatIDR(v)}</span></div>;
+        return (
+          <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+            <div className="bg-white rounded-3xl shadow-2xl w-full max-w-3xl max-h-[92vh] overflow-hidden flex flex-col border border-slate-100">
+              <div className="flex justify-between items-center p-6 border-b border-slate-100 bg-amber-50/60">
+                <div><h3 className="text-xl font-black text-slate-800">Tutup Buku Tahun {Y}</h3><p className="text-xs text-slate-500 mt-1">Periode 1 Januari – 31 Desember {Y}</p></div>
+                <button onClick={() => { setTutupForm(null); setFormError(''); }} className="p-2 text-slate-400 hover:text-slate-700 rounded-full" aria-label="Tutup"><IconX size={24} /></button>
+              </div>
+              <div className="p-6 overflow-y-auto space-y-5 text-sm">
+                <p className="text-slate-600">Setelah ditutup, <b>invoice, pengeluaran, aset, transaksi kas, dan mutasi stok tahun {Y} terkunci</b> (tidak bisa ditambah, diubah, atau dihapus). Piutang/utang tahun {Y} tetap bisa dilunasi di tahun berikutnya. Saldo akhir otomatis menjadi saldo awal {Y + 1}.</p>
+                {!urutOk && <p className="bg-rose-50 border border-rose-200 text-rose-700 rounded-xl p-3 font-semibold">Tutup buku tahun {Y - 1} lebih dulu — tahun buku harus ditutup berurutan.</p>}
+                {todayStr() < `${Y}-12-01` && <p className="bg-amber-50 border border-amber-200 text-amber-800 rounded-xl p-3">Tahun {Y} belum berakhir. Transaksi {Y} yang dicatat setelah tutup buku akan ditolak.</p>}
+                {(ledger.pphScheme || 'umum') !== 'umum' && <p className="bg-amber-50 border border-amber-200 text-amber-800 rounded-xl p-3">Pengaturan pajak portal masih <b>PPh final 0,5%</b>. Lampiran SPT pada paket tutup buku dihitung dengan <b>tarif umum PPh Badan</b> (Pasal 17 & 31E).</p>}
+                {R0.peringatan.length > 0 && <div className="bg-amber-50 border border-amber-200 text-amber-800 rounded-xl p-3 space-y-1"><p className="font-bold">Periksa dulu sebelum menutup buku:</p>{R0.peringatan.map((t, k) => <p key={k}>• {t}</p>)}</div>}
+                <div className="grid sm:grid-cols-2 gap-4">
+                  <label className="block"><span className="block text-xs font-bold text-slate-600 mb-1">Sektor usaha (lampiran rekonsiliasi L1)</span>
+                    <select aria-label="Sektor usaha" value={f.sektor} onChange={(e) => setTutupForm({ ...f, sektor: e.target.value })} className={cls}><option value="perdagangan">Perdagangan (L1-C)</option><option value="jasa">Jasa (L1-D)</option></select></label>
+                  <label className="block"><span className="block text-xs font-bold text-slate-600 mb-1">NPWP perusahaan</span>
+                    <input aria-label="NPWP perusahaan" value={f.npwp} onChange={(e) => setTutupForm({ ...f, npwp: e.target.value })} placeholder="16 digit" className={cls} /></label>
+                  <label className="block"><span className="block text-xs font-bold text-slate-600 mb-1">Nama direktur (penanda tangan)</span>
+                    <input aria-label="Nama direktur" value={f.direktur} onChange={(e) => setTutupForm({ ...f, direktur: e.target.value })} className={cls} /></label>
+                  <label className="block"><span className="block text-xs font-bold text-slate-600 mb-1">Angsuran PPh Pasal 25 yang disetor {Y}</span>
+                    <input aria-label="Angsuran PPh 25" type="number" min="0" value={f.angsuran25} onChange={(e) => setTutupForm({ ...f, angsuran25: e.target.value })} className={cls + ' tabular-nums'} />
+                    <span className="block text-[11px] text-slate-500 mt-1">Terisi dari "Setor PPh Badan" bertanggal {Y}. Kurangi bila termasuk setoran PPh 29 tahun lalu.</span></label>
+                  <label className="block"><span className="block text-xs font-bold text-slate-600 mb-1">Kompensasi kerugian fiskal tahun sebelumnya</span>
+                    <input aria-label="Kompensasi kerugian" type="number" min="0" value={f.kompensasi} onChange={(e) => setTutupForm({ ...f, kompensasi: e.target.value })} className={cls + ' tabular-nums'} /></label>
+                </div>
+                <div className="grid sm:grid-cols-2 gap-4">
+                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-4">
+                    <p className="font-black text-slate-800 mb-1">Laporan keuangan {Y}</p>
+                    {baris('Pendapatan usaha', S.lr.pendapatanUsaha)}{baris('Laba sebelum pajak', S.lr.labaSebelumPajak)}{baris('Laba bersih', S.lr.labaBersih, true)}{baris('Total aset 31 Des', S.aset.total)}
+                  </div>
+                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-4">
+                    <p className="font-black text-slate-800 mb-1">PPh Badan {Y} (tarif umum)</p>
+                    {baris('Penghasilan Kena Pajak', spt.pkp)}{baris('PPh terutang', spt.pph)}{baris('Kredit PPh 22/23 dipotong', -spt.kredit)}{baris('Angsuran PPh 25', -spt.angsuran)}{baris(spt.kurangBayar < 0 ? 'PPh lebih bayar' : 'PPh kurang bayar (Ps. 29)', spt.kurangBayar, true)}
+                    <p className="text-[11px] text-slate-500 mt-2">Angsuran PPh 25 tahun {Y + 1}: <b>{formatIDR(spt.angsuranBerikut)}</b>/bulan.</p>
+                  </div>
+                </div>
+                <label className="flex items-start gap-3 bg-amber-50/60 border border-amber-200 rounded-xl p-3 cursor-pointer">
+                  <input type="checkbox" aria-label="Data sudah diperiksa" checked={!!f.setuju} onChange={(e) => setTutupForm({ ...f, setuju: e.target.checked })} className="w-4 h-4 mt-0.5" />
+                  <span>Saya sudah memeriksa bahwa seluruh invoice, pengeluaran, pelunasan, persediaan akhir, dan transaksi kas tahun {Y} telah dicatat dengan benar.</span>
+                </label>
+              </div>
+              <div className="p-4 border-t bg-slate-50 flex flex-wrap items-center justify-end gap-2">
+                {formError && <p className="text-sm text-rose-600 font-semibold mr-auto">{formError}</p>}
+                <button onClick={() => { setTutupForm(null); setFormError(''); }} className="px-4 py-2 font-bold text-slate-600 rounded-xl">Batal</button>
+                <button disabled={!urutOk} onClick={simpanTutupBuku} className="px-5 py-2 bg-amber-600 text-white font-bold rounded-xl shadow-md disabled:opacity-40">Tutup buku & buat laporan</button>
+              </div>
+            </div>
           </div>
         );
       };
@@ -5809,6 +6172,7 @@
         const catatMutasi = () => {
           const f = mutForm;
           if (!f.tgl || !stok.items.some(i => i.id === f.itemId) || !num(f.qty)) { setFormError('Lengkapi tanggal, barang, dan jumlah.'); return; }
+          if (kunciTgl(f.tgl)) { setFormError(pesanTahunTutup(f.tgl)); return; }
           if (f.tipe === 'awal' && (!(num(f.qty) > 0) || !(num(f.nilai) >= 0))) { setFormError('Stok awal: jumlah harus positif dan isi nilainya (Rp).'); return; }
           setFormError('');
           setStok(st => ({ ...st, mutasi: [...st.mutasi, { id: `MUT-${Date.now().toString(36).toUpperCase()}`, tgl: f.tgl, itemId: f.itemId, tipe: f.tipe, qty: num(f.qty), nilai: f.tipe === 'awal' ? rp(f.nilai) : 0, ket: String(f.ket || '').trim() }] }));
@@ -6313,6 +6677,12 @@
                     {isAPI && <button onClick={() => saveToServer({ penawaran, invoices, expenses, suratJalan, kwitansi, bast, spj, kopSurat, assets, cashTx, ledger, stok })} disabled={isSyncing} className="px-4 py-2 bg-rose-600 text-white rounded-xl text-xs font-bold disabled:opacity-60">{isSyncing ? 'Menyimpan...' : 'Coba simpan lagi'}</button>}
                     <button onClick={() => setSyncError('')} className="px-3 py-2 bg-white border border-rose-200 rounded-xl text-xs font-bold">Tutup</button>
                   </div>
+                </div>
+              )}
+              {kunciPesan && (
+                <div className="mb-6 flex flex-col sm:flex-row sm:items-center gap-3 bg-amber-50 border border-amber-200 text-amber-800 rounded-2xl p-4 text-sm font-semibold" role="alert">
+                  <div className="flex items-start gap-3 flex-1"><IconAlertCircle size={20}/> <span>{kunciPesan}</span></div>
+                  <button onClick={() => setKunciPesan('')} className="px-3 py-2 bg-white border border-amber-200 rounded-xl text-xs font-bold">Tutup</button>
                 </div>
               )}
               {loadError && (
