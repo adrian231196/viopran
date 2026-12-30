@@ -47,7 +47,7 @@ var NVP_BACKUP_FOLDER = 'NVP Backup';
 // ---- Daftar menu & data yang dipakai tiap menu (harus sama dengan index.html)
 var NVP_MENUS = ['kalender', 'penawaran', 'invoice', 'suratjalan', 'kwitansi', 'bast', 'spj', 'pengeluaran', 'stok', 'labarugi', 'neraca', 'pajak', 'bukubesar', 'datakeu'];
 var NVP_STAFF_DEFAULT = ['kalender', 'penawaran', 'invoice', 'suratjalan', 'kwitansi', 'pengeluaran'];
-var NVP_DATA_KEYS = ['penawaran', 'invoices', 'expenses', 'suratJalan', 'kwitansi', 'bast', 'spj', 'kopSurat', 'assets', 'cashTx', 'ledger', 'stok', 'hargaPaten'];
+var NVP_DATA_KEYS = ['penawaran', 'invoices', 'expenses', 'suratJalan', 'kwitansi', 'bast', 'spj', 'kopSurat', 'assets', 'cashTx', 'ledger', 'stok', 'hargaPaten', 'tutupBuku'];   // tutupBuku hanya diubah admin
 var NVP_LAPORAN_READ = ['invoices', 'expenses', 'assets', 'cashTx', 'ledger', 'stok'];
 var NVP_MENU_DATA = {
   kalender:    { read: ['invoices'],                           write: [] },
@@ -123,11 +123,14 @@ function doPost(e) {
           ? nvpSimpanMarketing_(body.data, current, user.username)
           : nvpMergeWrite_(body.data, current, access.write);
         data = opsJagaPengeluaran_(data, current); // pengeluaran dari aplikasi tidak ikut terhapus/terubah
+        var jagaTutup = nvpJagaTutupBuku_(data, current);   // data tahun yang sudah tutup buku tidak boleh berubah
+        data = jagaTutup.data;
         nvpDailyBackup_();
         var json = JSON.stringify(data);
         saveDataToDrive_(json);
         var hasil = { ok: true, savedAt: new Date().toISOString(), ver: nvpVersi_(json) };
         if (user.role === 'marketing') hasil.data = nvpTampilan_(json, user, access); // nomor & harga ditetapkan server
+        if (jagaTutup.dilanggar) { hasil.tutupBukuDitolak = jagaTutup.dilanggar; hasil.data = nvpTampilan_(json, user, access); }
         return hasil;
       });
 
@@ -462,6 +465,7 @@ function nvpAccess_(user) {
     d.read.forEach(function (k) { read[k] = true; });
     d.write.forEach(function (k) { write[k] = true; read[k] = true; });
   });
+  if (Object.keys(read).length) read.tutupBuku = true;   // staf perlu tahu tahun yang sudah ditutup buku (kunci data)
   return { read: Object.keys(read), write: Object.keys(write) };
 }
 
@@ -581,6 +585,75 @@ function nvpSimpanMarketing_(incoming, currentRaw, me) {
   Object.keys(cur).forEach(function (k) { out[k] = cur[k]; });
   out.penawaran = hasil;
   return out;
+}
+
+// ---------------------------------------------------------------------
+// Tutup buku: data keuangan tahun yang sudah ditutup dikunci (aturan sama dengan jagaTutupBuku di index.html)
+// ---------------------------------------------------------------------
+var NVP_KUNCI_TUTUP = [['invoices', 'date', ['paidDate', 'bayarKe']], ['expenses', 'date', ['paidDate', 'akunKas']], ['assets', 'date', []], ['cashTx', 'date', []]];
+function nvpStabil_(v) {
+  if (Array.isArray(v)) return '[' + v.map(nvpStabil_).join(',') + ']';
+  if (v && typeof v === 'object') return '{' + Object.keys(v).filter(function (k) { return v[k] !== undefined && v[k] !== null; }).sort().map(function (k) { return JSON.stringify(k) + ':' + nvpStabil_(v[k]); }).join(',') + '}';
+  return JSON.stringify(v === undefined ? null : v);
+}
+function nvpTahunTutup_(list) {
+  var out = {};
+  (Array.isArray(list) ? list : []).forEach(function (t) { if (t && /^\d{4}$/.test(String(t.tahun))) out[String(t.tahun)] = true; });
+  return out;
+}
+function nvpJagaTutupBuku_(data, currentRaw) {
+  var cur;
+  try { cur = currentRaw ? JSON.parse(currentRaw) : null; } catch (e) { cur = null; }
+  if (!cur || !data) return { data: data, dilanggar: 0 };
+  var a = nvpTahunTutup_(cur.tutupBuku), b = nvpTahunTutup_(data.tutupBuku), kunci = {};
+  Object.keys(a).forEach(function (y) { if (b[y]) kunci[y] = true; });   // tahun yang dibuka kembali boleh diubah
+  if (!Object.keys(kunci).length) return { data: data, dilanggar: 0 };
+  var kena = function (d) { return !!d && !!kunci[String(d).slice(0, 4)]; };
+  var n = 0;
+  var tanpa = function (r, f) { var o = {}; Object.keys(r).forEach(function (k) { if (f.indexOf(k) < 0) o[k] = r[k]; }); return nvpStabil_(o); };
+  var jagaList = function (lama, kini, tf, bayar) {
+    lama = Array.isArray(lama) ? lama : []; kini = Array.isArray(kini) ? kini : [];
+    var mLama = {}; lama.forEach(function (r) { if (r && r.id) mLama[r.id] = r; });
+    var ada = {}, hasil = [];
+    kini.forEach(function (r) {
+      if (!r || !r.id) { hasil.push(r); return; }
+      ada[r.id] = true;
+      var o = mLama[r.id];
+      if (!o) { if (kena(r[tf])) { n++; return; } hasil.push(r); return; }
+      if (!kena(o[tf]) && !kena(r[tf])) { hasil.push(r); return; }
+      if (nvpStabil_(o) === nvpStabil_(r)) { hasil.push(r); return; }
+      if (kena(o[tf]) && kena(r[tf]) && bayar.length && tanpa(o, bayar) === tanpa(r, bayar) && !kena(o.paidDate) && !kena(r.paidDate)) { hasil.push(r); return; }
+      n++; hasil.push(o);
+    });
+    lama.forEach(function (o) { if (o && o.id && !ada[o.id] && kena(o[tf])) { n++; hasil.push(o); } });
+    return hasil;
+  };
+  var urut = function (arr) { return arr.sort(function (x, y) { return String((y && y.date) || '').localeCompare(String((x && x.date) || '')); }); };
+  var out = {};
+  Object.keys(data).forEach(function (k) { out[k] = data[k]; });
+  NVP_KUNCI_TUTUP.forEach(function (d) {
+    if (!Array.isArray(data[d[0]])) return;
+    var sebelum = n, h = jagaList(cur[d[0]], data[d[0]], d[1], d[2]);
+    out[d[0]] = n > sebelum ? urut(h) : h;
+  });
+  if (data.stok && typeof data.stok === 'object') {
+    var st = {}; Object.keys(data.stok).forEach(function (k) { st[k] = data.stok[k]; });
+    st.mutasi = jagaList(cur.stok && cur.stok.mutasi, data.stok.mutasi, 'tgl', []);
+    out.stok = st;
+  }
+  if (data.ledger && cur.ledger) {
+    var L = {}; Object.keys(data.ledger).forEach(function (k) { L[k] = data.ledger[k]; });
+    var angka = function (o) { var r = {}; Object.keys(o || {}).forEach(function (k) { if (Number(o[k])) r[k] = Number(o[k]); }); return nvpStabil_(r); };
+    if (angka(cur.ledger.opening) !== angka(L.opening)) { n++; L.opening = cur.ledger.opening; }
+    ['closingInventory', 'saldoBank'].forEach(function (f) {
+      var ob = {}; Object.keys(L[f] || {}).forEach(function (k) { ob[k] = L[f][k]; });
+      var od = cur.ledger[f] || {};
+      Object.keys(kunci).forEach(function (y) { if (nvpStabil_(ob[y]) !== nvpStabil_(od[y])) { n++; if (od[y] === undefined) delete ob[y]; else ob[y] = od[y]; } });
+      L[f] = ob;
+    });
+    out.ledger = L;
+  }
+  return { data: out, dilanggar: n };
 }
 
 /** Terima perubahan hanya pada data yang boleh diubah; sisanya tetap dari Drive. */
