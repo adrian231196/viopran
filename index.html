@@ -3120,7 +3120,8 @@
       }
 
       // ---------- Buku besar: tampilan bersama (layar & cetak)
-      const fmtSaldo = (v, normal) => { const x = Math.round(v || 0); if (Math.abs(x) < 1) return formatIDR(0); const pos = x > 0 ? 'D' : 'K'; return `${formatIDR(Math.abs(x))} ${pos}`; };
+      // Saldo ditampilkan menurut saldo normal akun: positif = wajar, MINUS (-) = berlawanan (mis. Kas minus, utang lebih bayar)
+      const fmtSaldo = (v, normal) => { const x = Math.round(v || 0); if (Math.abs(x) < 1) return formatIDR(0); return formatIDR(normal === 'K' ? -x : x); };
       const tabelBukuAkun = (b, cetak) => (
         <div key={b.kode} className={cetak ? 'mb-5 avoid-break' : ''}>
           <div className={`flex flex-wrap items-baseline justify-between gap-2 ${cetak ? 'border-b-2 border-slate-900 pb-1 mb-1' : 'mb-2'}`}>
@@ -3130,12 +3131,12 @@
           <table className={`w-full ${cetak ? 'text-[9.5px]' : 'text-sm min-w-[720px]'}`}>
             <thead><tr className={`text-left ${cetak ? 'bg-slate-50' : 'text-[11px] uppercase tracking-wider text-slate-500 border-b border-slate-200'}`}><th className="py-1.5 pl-1">Tanggal</th><th>No. jurnal</th><th>Keterangan</th><th className="text-right">Debit</th><th className="text-right">Kredit</th><th className="text-right pr-1">Saldo</th></tr></thead>
             <tbody className="divide-y divide-slate-100">
-              <tr className="text-slate-500 italic"><td className="py-1.5 pl-1" colSpan="5">Saldo awal 1 Januari</td><td className="text-right pr-1 tabular-nums">{fmtSaldo(b.saldoAwal)}</td></tr>
+              <tr className="text-slate-500 italic"><td className="py-1.5 pl-1" colSpan="5">Saldo awal 1 Januari</td><td className="text-right pr-1 tabular-nums">{fmtSaldo(b.saldoAwal, b.normal)}</td></tr>
               {b.rows.map((r, n) => (
                 <tr key={n}><td className="py-1.5 pl-1 whitespace-nowrap tabular-nums">{r.date}</td><td className="whitespace-nowrap text-slate-500">{r.no}</td><td className="pr-2">{r.ket}{r.ref && !/^(SALDO|PENY|PERS|PPH)/.test(r.ref) && !String(r.ket).includes(r.ref) ? <span className="text-slate-400"> · {r.ref}</span> : null}</td>
-                  <td className="text-right tabular-nums">{r.d ? formatIDR(r.d) : ''}</td><td className="text-right tabular-nums">{r.k ? formatIDR(r.k) : ''}</td><td className="text-right pr-1 tabular-nums font-semibold whitespace-nowrap">{fmtSaldo(r.saldo)}</td></tr>
+                  <td className="text-right tabular-nums">{r.d ? formatIDR(r.d) : ''}</td><td className="text-right tabular-nums">{r.k ? formatIDR(r.k) : ''}</td><td className={`text-right pr-1 tabular-nums font-semibold whitespace-nowrap ${(b.normal === 'K' ? -r.saldo : r.saldo) <= -1 ? 'text-rose-600' : ''}`}>{fmtSaldo(r.saldo, b.normal)}</td></tr>
               ))}
-              <tr className="font-bold border-t-2 border-slate-800"><td className="py-1.5 pl-1" colSpan="3">Jumlah mutasi & saldo akhir 31 Desember</td><td className="text-right tabular-nums">{formatIDR(b.mutasiD)}</td><td className="text-right tabular-nums">{formatIDR(b.mutasiK)}</td><td className="text-right pr-1 tabular-nums whitespace-nowrap">{fmtSaldo(b.saldoAkhir)}</td></tr>
+              <tr className="font-bold border-t-2 border-slate-800"><td className="py-1.5 pl-1" colSpan="3">Jumlah mutasi & saldo akhir 31 Desember</td><td className="text-right tabular-nums">{formatIDR(b.mutasiD)}</td><td className="text-right tabular-nums">{formatIDR(b.mutasiK)}</td><td className={`text-right pr-1 tabular-nums whitespace-nowrap ${(b.normal === 'K' ? -b.saldoAkhir : b.saldoAkhir) <= -1 ? 'text-rose-600' : ''}`}>{fmtSaldo(b.saldoAkhir, b.normal)}</td></tr>
             </tbody>
           </table>
         </div>
